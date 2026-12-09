@@ -7,9 +7,16 @@ import { performance } from "node:perf_hooks";
 
 const [checkoutArg, ...args] = process.argv.slice(2);
 if (!checkoutArg) {
-  throw new Error("Usage: bun run scripts/verify-lumiverse.mjs /path/to/Lumiverse [--git-upgrade] [extension-checkout ...]");
+  throw new Error("Usage: bun run scripts/verify-lumiverse.mjs /path/to/Lumiverse [--upgrade-from <branch-or-tag>] [extension-checkout ...]");
 }
-const gitUpgrade = args.includes("--git-upgrade");
+const upgradeIndex = args.indexOf("--upgrade-from");
+const upgradeFrom = upgradeIndex >= 0 ? args[upgradeIndex + 1] : undefined;
+if (upgradeIndex >= 0) {
+  if (!upgradeFrom || upgradeFrom.startsWith("-")) {
+    throw new Error("--upgrade-from requires an earlier branch or tag.");
+  }
+  args.splice(upgradeIndex, 2);
+}
 const checkout = resolve(checkoutArg);
 const extensionRoot = resolve(import.meta.dir, "..");
 const dataDir = await mkdtemp(join(tmpdir(), "gcm-lumiverse-"));
@@ -60,7 +67,7 @@ globalThis.fetch = async (url, options) => {
 };
 
 const gcmId = "lumiverse_group_context_manager";
-const optionalRoots = args.filter(arg => arg !== "--git-upgrade").map(path => resolve(path));
+const optionalRoots = args.map(path => resolve(path));
 const extensions = [];
 const liveSessions = [];
 const checks = [];
@@ -203,15 +210,15 @@ try {
   macros.initMacros();
 
   const expectedManifest = JSON.parse(await readFile(join(extensionRoot, "spindle.json"), "utf8"));
-  const roots = gitUpgrade ? optionalRoots : [extensionRoot, ...optionalRoots];
+  const roots = upgradeFrom ? optionalRoots : [extensionRoot, ...optionalRoots];
   const manifests = await Promise.all(roots.map(copyCheckout));
   const result = await manager.importLocalExtensions();
-  if (gitUpgrade) {
+  if (upgradeFrom) {
     const installed = await manager.install(expectedManifest.github, {
       installScope: "operator",
-      branch: "stage-4-release-candidate",
+      branch: upgradeFrom,
     });
-    assert.equal(installed.version, "0.1.0-rc.1");
+    assert.notEqual(installed.version, expectedManifest.version, "Choose a branch or tag with an earlier version.");
     manifests.unshift(await manager.getManifest(gcmId));
     result.imported.unshift(installed);
   }
@@ -249,7 +256,7 @@ try {
     chatId: alice.group.id, characterId: alice.utility.id, ignored: true,
   });
   chats.setGroupMute(alice.userId, alice.group.id, alice.two.id, true);
-  if (gitUpgrade) {
+  if (upgradeFrom) {
     await lifecycle.stopExtension(gcm.id);
     await lifecycle.settleRuntimeBoundary();
     const upgraded = await manager.switchBranch(gcmId, "main");
@@ -257,7 +264,7 @@ try {
     assert.equal(upgraded.version, expectedManifest.version);
     await lifecycle.settleRuntimeBoundary();
     await lifecycle.startExtension(gcm.id);
-    check(`Switched the installed release candidate to ${upgraded.version} without reinstalling`);
+    check(`Switched the installed extension to ${upgraded.version} without reinstalling`);
   } else {
     await lifecycle.restartExtension(gcm.id);
   }

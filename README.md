@@ -3,7 +3,7 @@
 A Spindle extension for [Lumiverse](https://github.com/prolix-oc/Lumiverse) that adds concise supporting-character context to Swap-mode group chats.
 
 **Author:** Thanatos  
-**Status:** v0.1.0. The maintainer confirmed the release candidate on Windows, and the integration suite passed using Lumiverse’s Spindle runtime and a simulated model provider.
+**Stable version:** v0.1.0
 
 ## Why?
 
@@ -11,7 +11,7 @@ Native Swap mode provides the full card of the character responding, but other g
 
 Group Context Manager aims to combine the benefits of both: the focused character's full native card and individually labeled, compact summaries of other group members.
 
-## Features and roadmap
+## Features
 
 - Manually generate or regenerate summaries of a character's Description, Personality, and Scenario using a selected LLM connection.
 - View and edit saved summaries without modifying character cards.
@@ -64,11 +64,11 @@ These results come from the standalone diagnostic, live acceptance checks, and l
 | User and chat ID retrieval | Verified |
 | Group member UUID retrieval | Verified |
 | User-scoped storage listing and read access | Verified |
-| Persistent storage write/read round trip | Passed in automated testing and the Stage 1 live restart check |
+| Persistent storage write/read round trip | Passed automated and live restart checks |
 | Regeneration, continuation, swipe, and impersonation | Passed on the local Lumiverse host |
-| Sidebar integration and independent Ignore settings across chats | Passed Stage 1 live checks |
+| Sidebar integration and independent Ignore settings across chats | Passed live Lumiverse checks |
 | Manual LLM summarization and regeneration | Passed automated tests and live Lumiverse connection checks |
-| Stage 3 macro output and sidebar preview | Passed local tests and live Lumiverse checks |
+| Group context macro output and sidebar preview | Passed local tests and live Lumiverse checks |
 
 Runtime context paths verified by the diagnostic include:
 
@@ -81,24 +81,9 @@ Runtime context paths verified by the diagnostic include:
 
 The resolved macro environment is preferred over raw chat metadata for determining the effective composition mode.
 
-## Development roadmap
-
-- [x] Define product requirements and architecture.
-- [x] Verify core macro, focused-character, group lookup, and storage-read APIs.
-- [x] Implement persistent summary storage and per-chat preferences.
-- [x] Build sidebar and manual summary management.
-- [x] Verify Stage 1 in a running Lumiverse installation.
-- [x] Implement manual LLM summarization and validation.
-- [x] Verify Stage 2 with a live Lumiverse connection profile.
-- [x] Implement supporting context assembly and macro injection.
-- [x] Verify the Stage 3 macro and preview in a running Lumiverse installation.
-- [x] Verify persistence, isolation, regeneration, continuation, swipe, and impersonation on a local Lumiverse host.
-- [x] Package the first installable release candidate.
-- [x] Confirm the release candidate on the maintainer’s installation and publish stable v0.1.0.
-
 ## Installation
 
-1. In **Spindle Extensions**, choose **Install from Source**, enter `https://github.com/smeikle82/lumiverse-group-contextManager`, and install the default branch. To upgrade an existing preview or release candidate, select `main` in the extension’s branch menu.
+1. In **Spindle Extensions**, choose **Install from Source**, enter `https://github.com/smeikle82/lumiverse-group-contextManager`, and install `main`, the stable branch. If you installed a preview, switch its branch to `main` in Spindle Extensions before using **Update**.
 2. Enable the extension and confirm it has **Characters** and **Chats** permissions. Grant **Generation** to generate summaries with a saved Lumiverse connection. Manual summaries and the group context macro also work with Generation permission off.
 3. Open the **Group Context Manager** drawer. To generate summaries, select and save a connection under **Group Context Manager settings**. **Enable group context macro** defaults to on. With a **Swap** group open, choose a speaker in **Supporting context preview** to see the formatted text, token estimate, and reasons for exclusion.
 4. Add an enabled **System** block to the preset that group uses. Place it after the native character definitions and before chat history. Enable macro resolution and use the following block content.
@@ -115,24 +100,24 @@ If Spindle reports a missing manifest after a branch switch, refresh the existin
 
 ```powershell
 if (-not (Test-Path (Join-Path $repo '.git'))) { throw 'Expected the extension Git checkout.' }
-git -C $repo fetch origin refs/heads/stage-3-group-context
-if ($LASTEXITCODE -ne 0) { throw 'Could not fetch Stage 3.' }
+git -C $repo fetch origin refs/heads/main
+if ($LASTEXITCODE -ne 0) { throw 'Could not fetch main.' }
 git -C $repo switch --detach FETCH_HEAD
-if ($LASTEXITCODE -ne 0) { throw 'Could not restore the Stage 3 checkout.' }
+if ($LASTEXITCODE -ne 0) { throw 'Could not restore the stable checkout.' }
 ```
 
 Refresh Spindle Extensions and select `main` in the extension’s branch menu. The per-user summaries and Ignore settings live outside the Git checkout.
 
 ### Live upgrade checks
 
-1. Upgrade from a preview and check that your existing summaries, connection selection, and both chats’ Ignore settings survived.
+1. After upgrading, verify that your summaries, connection selection, and per-chat Ignore settings are present.
 2. In a Swap group, generate as a character you marked **Ignore**. Open that reply’s **Prompt Breakdown** and confirm the supporting block includes the other eligible characters. Regenerate, continue, and swipe that reply. Confirm the block stays tied to the character who spoke.
 3. Try Impersonate. Check the prompt and verify that the supporting block is empty.
 4. Keep your usual extensions enabled and run a normal turn and a swipe. Check the prompt breakdown and verify that the supporting block is present and your existing extension behavior still works.
 
 ### Integration results
 
-The candidate was installed from an extracted ZIP and upgraded in place from the Stage 3 GitHub branch through Spindle on Lumiverse 1.2.5 (Linux). Both runs preserved the expected storage state. The integration check used synthetic cards, two accounts, isolated storage, and a simulated provider response. It covered the real Spindle process, restart, prompt assembly, committed generation, account and chat isolation, and group membership changes. Normal generation and swipe also passed with SimTracker, Action Resolver, Swipe Scrubber, and Lumi Send-Button running alongside it. The Send-Button backend logged Generation-permission notices during its own startup.
+Spindle installed the package from an extracted ZIP and upgraded the release candidate to v0.1.0 in place on Lumiverse 1.2.5 (Linux). The maintainer also confirmed the release candidate on Windows. The integration check used synthetic cards, two accounts, isolated storage, and a simulated provider response. It covered the real Spindle process, restart, prompt assembly, committed generation, account and chat isolation, and group membership changes. Normal generation and swipe also passed with SimTracker, Action Resolver, Swipe Scrubber, and Lumi Send-Button running alongside it. The Send-Button backend logged Generation-permission notices during its own startup.
 
 On one local run with 24 synthetic cards and the o200k tokenizer, the prompt measured 192 tokens in Swap, 865 tokens in Swap with Group Context Manager, and 4,102 tokens in Merge. Across 20 warmed calls, the macro took about 1 ms median. The results depend on card content, summaries, tokenizer, and host. The drawer’s estimate counts the formatted macro output.
 
@@ -146,7 +131,7 @@ To repeat the host integration checks, use a Lumiverse source checkout with its 
 bun --no-env-file run scripts/verify-lumiverse.mjs /path/to/Lumiverse
 ```
 
-Pass companion extension checkout paths after the Lumiverse path to include them in the run. Add `--git-upgrade` to test installing the release candidate from GitHub and switching that checkout to stable `main`.
+Pass companion extension checkout paths after the Lumiverse path to include them in the run. To test upgrading from an earlier version available on GitHub, add `--upgrade-from <branch-or-tag>`. The check installs that version and switches the checkout to `main`.
 
 ## Privacy
 
