@@ -3,7 +3,7 @@
 A Spindle extension in development for [Lumiverse](https://github.com/prolix-oc/Lumiverse) that provides concise supporting-character context in group roleplay without merging every character's full card.
 
 **Author:** Thanatos  
-**Status:** Stage 1 foundation preview. Live Lumiverse verification is pending.
+**Status:** Stage 1 foundation complete. The maintainer reported that all live acceptance checks passed in their Lumiverse installation.
 
 ## Why?
 
@@ -54,7 +54,7 @@ The extension is intended to be globally installed while keeping each user's dat
 
 ## API feasibility
 
-A standalone diagnostic extension verified the following on a running Lumiverse installation:
+The following capabilities were checked with the standalone diagnostic and Stage 1 foundation builds.
 
 | Capability | Status |
 | --- | --- |
@@ -64,9 +64,10 @@ A standalone diagnostic extension verified the following on a running Lumiverse 
 | User and chat ID retrieval | Verified |
 | Group member UUID retrieval | Verified |
 | User-scoped storage listing and read access | Verified |
-| Persistent storage write/read round trip | Passed in an automated filesystem-backed test. Live Lumiverse verification pending. |
+| Persistent storage write/read round trip | Passed in automated testing and the Stage 1 live restart check |
 | Regeneration, continuation, and utility generation handling | Pending |
-| Summary generation, sidebar integration, and multi-chat isolation | Pending implementation/testing |
+| Sidebar integration and independent Ignore settings across chats | Passed Stage 1 live checks |
+| Manual LLM summary generation | Pending |
 
 Runtime context paths verified by the diagnostic include:
 
@@ -85,7 +86,7 @@ The resolved macro environment is preferred over raw chat metadata for determini
 - [x] Verify core macro, focused-character, group lookup, and storage-read APIs.
 - [x] Implement persistent summary storage and per-chat preferences.
 - [x] Build sidebar and manual summary management.
-- [ ] Verify Stage 1 in a running Lumiverse installation.
+- [x] Verify Stage 1 in a running Lumiverse installation.
 - [ ] Implement manual LLM summarization and validation.
 - [ ] Implement supporting context assembly and macro injection.
 - [ ] Verify persistence, isolation, regeneration, continuation, and utility-generation behavior.
@@ -107,7 +108,7 @@ The **Character library** works from the home screen and from any chat. Choose *
 4. Restart the Lumiverse server and open both chats again. Verify that the summary and each chat’s Ignore settings survive the restart. Restore the ignored member, then delete the summary and verify both changes after another reload.
 5. If a second Lumiverse account is available, verify that its character library and group preferences are independent.
 
-Stage 2 begins after Stage 1 passes live verification. The preview exercises manual editing and persistence. LLM summarization and prompt injection come in later stages.
+The maintainer confirmed that the Stage 1 live checks passed. Manual LLM summarization is the next development stage.
 
 ### Local development
 
