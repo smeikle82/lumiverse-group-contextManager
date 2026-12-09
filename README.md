@@ -3,7 +3,7 @@
 A Spindle extension in development for [Lumiverse](https://github.com/prolix-oc/Lumiverse) that provides concise supporting-character context in group roleplay without merging every character's full card.
 
 **Author:** Thanatos  
-**Status:** Stage 3 group-context preview. The maintainer confirmed that Stages 1 and 2 passed in Lumiverse. Stage 3 live prompt verification is pending.
+**Status:** Stage 3 group context complete. The maintainer confirmed that Stages 1–3 passed their live acceptance checks in Lumiverse.
 
 ## Why?
 
@@ -68,7 +68,7 @@ These results come from the standalone diagnostic, live acceptance checks, and l
 | Regeneration, continuation, and utility generation handling | Pending |
 | Sidebar integration and independent Ignore settings across chats | Passed Stage 1 live checks |
 | Manual LLM summarization and regeneration | Passed automated tests and live Lumiverse connection checks |
-| Stage 3 macro output and sidebar preview | Passed local tests. Live prompt verification pending. |
+| Stage 3 macro output and sidebar preview | Passed local tests and live Lumiverse checks |
 
 Runtime context paths verified by the diagnostic include:
 
@@ -91,7 +91,7 @@ The resolved macro environment is preferred over raw chat metadata for determini
 - [x] Implement manual LLM summarization and validation.
 - [x] Verify Stage 2 with a live Lumiverse connection profile.
 - [x] Implement supporting context assembly and macro injection.
-- [ ] Verify the Stage 3 macro and preview in a running Lumiverse installation.
+- [x] Verify the Stage 3 macro and preview in a running Lumiverse installation.
 - [ ] Verify persistence, isolation, regeneration, continuation, and utility-generation behavior.
 - [ ] Package and test the first installable release.
 
@@ -108,6 +108,8 @@ The resolved macro environment is preferred over raw chat metadata for determini
 The macro uses the actual focused character during prompt assembly. The sidebar preview uses the speaker you choose. The **Enable group context macro** setting controls injection for your account and defaults to enabled.
 
 ### Live acceptance checks
+
+The maintainer confirmed that these checks passed on the Stage 3 build.
 
 1. Pick a speaker in the sidebar preview. Check that it excludes that speaker and members ignored in this chat. A muted member with a saved summary should still appear if eligible.
 2. Open Lumiverse **Dry Run** and inspect the new System block. Verify that the output follows Dry Run’s focused character. Generate two turns with different group speakers and verify that each focused character’s summary is excluded from that turn’s supporting context.
