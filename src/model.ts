@@ -31,6 +31,7 @@ export interface SummarySettings {
   connectionId: string | null;
   instructions: string;
   targetTokens: number;
+  contextEnabled?: boolean;
 }
 
 export interface SummaryConnection {
@@ -53,6 +54,7 @@ export const generationTimeoutMs = 120_000;
 export function isSummarySettings(value: unknown): value is SummarySettings {
   return isRecord(value) && value.schemaVersion === 1 &&
     (value.connectionId === null || isEntityId(value.connectionId)) &&
+    (value.contextEnabled === undefined || typeof value.contextEnabled === "boolean") &&
     typeof value.instructions === "string" && value.instructions.trim() !== "" &&
     value.instructions.length <= maxInstructionsLength &&
     typeof value.targetTokens === "number" && Number.isInteger(value.targetTokens) &&
@@ -87,12 +89,25 @@ export interface GroupView {
   members: GroupMember[];
 }
 
+export type ContextExclusion = "focused" | "ignored" | "missing-summary" | "invalid-summary" |
+  "incompatible-mode" | "disabled" | "focus-unavailable";
+
+export type ContextMember = { id: string; reason: ContextExclusion } | { id: string; name: string; reason: null };
+
+export interface ContextPreview {
+  text: string;
+  members: ContextMember[];
+  estimatedTokens: number;
+  mode: string;
+}
+
 export interface SummaryRevision {
   characterId: string;
   expectedUpdatedAt: string | null;
 }
 
 export interface Requests {
+  "context-preview": { input: { chatId: string; characterId: string }; result: ContextPreview };
   settings: { input: Record<never, never>; result: SettingsView };
   "save-settings": { input: { settings: SummarySettings }; result: SummarySettings };
   "generate-summary": { input: SummaryRevision; result: CharacterDetail };

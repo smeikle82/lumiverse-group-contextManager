@@ -5,7 +5,7 @@ var maxTargetTokens = 4e3;
 var maxInstructionsLength = 16e3;
 var generationTimeoutMs = 12e4;
 function isSummarySettings(value) {
-  return isRecord(value) && value.schemaVersion === 1 && (value.connectionId === null || isEntityId(value.connectionId)) && typeof value.instructions === "string" && value.instructions.trim() !== "" && value.instructions.length <= maxInstructionsLength && typeof value.targetTokens === "number" && Number.isInteger(value.targetTokens) && value.targetTokens >= minTargetTokens && value.targetTokens <= maxTargetTokens;
+  return isRecord(value) && value.schemaVersion === 1 && (value.connectionId === null || isEntityId(value.connectionId)) && (value.contextEnabled === void 0 || typeof value.contextEnabled === "boolean") && typeof value.instructions === "string" && value.instructions.trim() !== "" && value.instructions.length <= maxInstructionsLength && typeof value.targetTokens === "number" && Number.isInteger(value.targetTokens) && value.targetTokens >= minTargetTokens && value.targetTokens <= maxTargetTokens;
 }
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -39,10 +39,10 @@ function message(error) {
 }
 
 // src/settings-ui.ts
-function createSummarySettings(request) {
+function createSummarySettings(request, onSaved) {
   const section = element("details");
   section.className = "gcm-settings";
-  const heading = element("summary", "Summarization settings");
+  const heading = element("summary", "Group Context Manager settings");
   const form = element("form");
   const state = statusNode();
   const connection = element("select");
@@ -55,6 +55,11 @@ function createSummarySettings(request) {
   target.max = String(maxTargetTokens);
   target.step = "1";
   target.required = true;
+  const enable = element("input");
+  enable.type = "checkbox";
+  const enableLabel = element("label");
+  enableLabel.className = "gcm-checkbox";
+  enableLabel.append(enable, document.createTextNode(" Enable group context macro"));
   const connectionLabel = element("label", "Lumiverse connection");
   connectionLabel.append(connection);
   const instructionsLabel = element("label", "Summarization instructions");
@@ -67,12 +72,12 @@ function createSummarySettings(request) {
   save.type = "submit";
   const refresh = button("Refresh profiles", () => void load());
   actions.append(save, refresh);
-  form.append(connectionLabel, instructionsLabel, targetLabel, actions);
+  form.append(enableLabel, connectionLabel, instructionsLabel, targetLabel, actions);
   section.append(heading, form, state);
   let loaded = false;
   let dirty = false;
   let busy = false;
-  const controls = [connection, instructions, target, save];
+  const controls = [connection, instructions, target, enable, save];
   for (const control of controls) control.disabled = true;
   function setBusy(value) {
     busy = value;
@@ -110,6 +115,7 @@ function createSummarySettings(request) {
       if (!dirty) {
         instructions.value = view.settings.instructions;
         target.value = String(view.settings.targetTokens);
+        enable.checked = view.settings.contextEnabled !== false;
       }
       loaded = true;
     } catch (error) {
@@ -131,7 +137,8 @@ function createSummarySettings(request) {
       schemaVersion: 1,
       connectionId: connection.value || null,
       instructions: instructions.value.trim(),
-      targetTokens: target.valueAsNumber
+      targetTokens: target.valueAsNumber,
+      contextEnabled: enable.checked
     };
     if (!isSummarySettings(settings)) {
       state.textContent = "Enter summarization instructions and a valid target length.";
@@ -143,7 +150,8 @@ function createSummarySettings(request) {
       const saved = await request("save-settings", { settings });
       instructions.value = saved.instructions;
       dirty = false;
-      state.textContent = "Summarization settings saved.";
+      state.textContent = "Settings saved.";
+      onSaved();
     } catch (error) {
       state.textContent = message(error);
     } finally {
@@ -151,6 +159,107 @@ function createSummarySettings(request) {
     }
   });
   return section;
+}
+
+// src/context-preview-ui.ts
+var reasons = {
+  focused: "Selected speaker",
+  ignored: "Ignored in this chat",
+  "missing-summary": "No saved summary",
+  "invalid-summary": "Unreadable summary",
+  "incompatible-mode": "Requires Swap mode",
+  disabled: "Group context macro is disabled",
+  "focus-unavailable": "Speaker unavailable in this group"
+};
+var modes = {
+  swap: "Swap",
+  merge: "Merge",
+  merge_ignore_muted: "Merge Ignore Muted",
+  solo: "Solo"
+};
+function createContextPreview(request, getChatId) {
+  const root = element("details");
+  root.hidden = true;
+  root.className = "gcm-preview";
+  const state = statusNode();
+  const select = element("select");
+  const label = element("label", "Preview speaker");
+  label.append(select);
+  const result = element("div");
+  root.append(
+    element("summary", "Supporting context preview"),
+    element("p", "This preview uses the speaker you choose. Generation uses Lumiverse\u2019s actual focused character."),
+    label,
+    state,
+    result
+  );
+  let group = null;
+  let revision = 0;
+  let chatId = null;
+  function show(view, currentGroup) {
+    const names = new Map(currentGroup.members.map((member) => [member.id, member.name]));
+    const included = element("ul");
+    const excluded = element("ul");
+    for (const entry of view.members) {
+      if (entry.reason === null) included.append(element("li", entry.name));
+      else excluded.append(element("li", `${names.get(entry.id) ?? "Group member"} \xB7 ${reasons[entry.reason]}`));
+    }
+    if (!included.children.length) included.append(element("li", "None"));
+    if (!excluded.children.length) excluded.append(element("li", "None"));
+    result.append(
+      element("p", `${modes[view.mode] ?? view.mode} mode \xB7 about ${view.estimatedTokens} tokens`),
+      element("h3", "Included"),
+      included,
+      element("h3", "Excluded"),
+      excluded
+    );
+    if (view.text) result.append(element("h3", "Macro output"), element("pre", view.text));
+  }
+  async function refresh() {
+    const call = ++revision;
+    result.replaceChildren();
+    state.textContent = "";
+    const currentGroup = group;
+    if (!root.open || !currentGroup || getChatId() !== currentGroup.chatId) return;
+    const characterId = select.value;
+    if (!characterId) {
+      state.textContent = "Choose a group member to preview their turn.";
+      return;
+    }
+    state.textContent = "Loading context preview\u2026";
+    try {
+      const view = await request({ chatId: currentGroup.chatId, characterId });
+      if (call !== revision || !root.open || getChatId() !== currentGroup.chatId) return;
+      state.textContent = "";
+      show(view, currentGroup);
+    } catch (error) {
+      if (call === revision && getChatId() === currentGroup.chatId) state.textContent = message(error);
+    }
+  }
+  function setGroup(currentChat, value) {
+    const previousSpeaker = chatId === currentChat ? select.value : "";
+    chatId = currentChat;
+    group = value;
+    root.hidden = !value || !value.members.length;
+    const empty = element("option", "Choose a group member");
+    empty.value = "";
+    select.replaceChildren(empty);
+    const nameCounts = /* @__PURE__ */ new Map();
+    for (const member of value?.members ?? []) {
+      nameCounts.set(member.name, (nameCounts.get(member.name) ?? 0) + 1);
+    }
+    for (const member of value?.members ?? []) {
+      const suffix = (nameCounts.get(member.name) ?? 0) > 1 ? ` \xB7 ${member.id}` : "";
+      const option = element("option", member.name + suffix);
+      option.value = member.id;
+      select.append(option);
+    }
+    if (value?.members.some((member) => member.id === previousSpeaker)) select.value = previousSpeaker;
+    void refresh();
+  }
+  root.addEventListener("toggle", () => void refresh());
+  select.addEventListener("change", () => void refresh());
+  return { root, setGroup, refresh };
 }
 
 // src/frontend.ts
@@ -178,7 +287,13 @@ var styles = `
   .gcm-foundation button:disabled { cursor: default; opacity: .55; }
   .gcm-foundation input, .gcm-foundation textarea, .gcm-foundation select { box-sizing: border-box; width: 100%; }
   .gcm-settings label, .gcm-settings select, .gcm-settings input { display: block; margin: 4px 0; }
-  .gcm-settings summary { cursor: pointer; }
+  .gcm-settings summary, .gcm-preview summary { cursor: pointer; }
+  .gcm-settings .gcm-checkbox input { display: inline; width: auto; }
+  .gcm-preview select { display: block; margin-top: 4px; }
+  .gcm-preview pre {
+    white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; max-height: 360px;
+    padding: 8px; background: var(--lumiverse-fill-subtle, transparent);
+  }
   .gcm-foundation textarea { display: block; min-height: 66px; resize: vertical; margin: 4px 0 8px; }
   .gcm-foundation ul { padding: 0; margin: 6px 0; list-style: none; }
   .gcm-row { border-top: 1px solid var(--lumiverse-border, #777); padding: 8px 0; }
@@ -242,7 +357,11 @@ function setup(ctx) {
   });
   const removeStyle = ctx.dom.addStyle(styles);
   const backend = connect(ctx);
-  const settings = createSummarySettings(backend.request);
+  const preview = createContextPreview(
+    (input) => backend.request("context-preview", input),
+    () => ctx.getActiveChat().chatId
+  );
+  const settings = createSummarySettings(backend.request, () => void preview.refresh());
   const root = element("div");
   root.className = "gcm-foundation";
   tab.root.append(root);
@@ -266,7 +385,7 @@ function setup(ctx) {
   const libraryStatus = statusNode();
   const libraryList = element("ul");
   library.append(element("h3", "Character library"), search, libraryStatus, libraryList);
-  root.append(settings, groupSection, editor, library);
+  root.append(settings, groupSection, preview.root, editor, library);
   let cards = [];
   let activeGroupChat = null;
   let groupRequest = 0;
@@ -317,6 +436,7 @@ function setup(ctx) {
   async function loadGroup() {
     const request = ++groupRequest;
     const chatId = ctx.getActiveChat().chatId;
+    if (chatId !== activeGroupChat) preview.setGroup(chatId, null);
     activeGroupChat = chatId;
     groupTitle.textContent = "Current group";
     groupList.replaceChildren();
@@ -325,6 +445,7 @@ function setup(ctx) {
     try {
       const group = await backend.request("group", { chatId });
       if (request !== groupRequest || ctx.getActiveChat().chatId !== chatId) return;
+      preview.setGroup(chatId, group);
       if (!group) {
         groupStatus.textContent = "Open a group chat to manage its members.";
         return;
@@ -334,6 +455,7 @@ function setup(ctx) {
       groupStatus.textContent = group.members.length ? "" : "This group has no members.";
     } catch (error) {
       if (request === groupRequest && ctx.getActiveChat().chatId === chatId) {
+        preview.setGroup(chatId, null);
         groupStatus.textContent = message(error);
       }
     }
@@ -528,7 +650,7 @@ function setup(ctx) {
       if (!started || !activeGroupChat || !isRecord(event) || !isRecord(event.chat) || event.chat.id !== activeGroupChat) return;
       const fields = event.changedFields;
       if (!Array.isArray(fields) || fields.some(
-        (field) => field === "name" || field === "metadata" || field === "metadata.group" || field === "metadata.character_ids" || field === "metadata.muted_character_ids"
+        (field) => field === "name" || field === "metadata" || field === "metadata.group" || field === "metadata.character_ids" || field === "metadata.muted_character_ids" || field === "metadata.group_card_mode"
       )) void loadGroup();
     }),
     ...["CHARACTER_CREATED", "CHARACTER_EDITED", "CHARACTER_DELETED"].map((event) => ctx.events.on(event, () => {
@@ -543,6 +665,7 @@ function setup(ctx) {
     ++catalogRequest;
     ++selection;
     for (const unsubscribe of listeners) unsubscribe();
+    preview.setGroup(null, null);
     backend.close();
     removeStyle();
     tab.destroy();

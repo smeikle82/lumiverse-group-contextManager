@@ -15,6 +15,7 @@ export const defaultSummarySettings: SummarySettings = {
   schemaVersion: 1,
   connectionId: null,
   targetTokens: 400,
+  contextEnabled: true,
   instructions: [
     "Write a concise supporting-character reference for roleplay.",
     "Preserve the character’s distinctive behavior, motivations, flaws, abilities and limitations, relationships, and speech when the source supports them.",
@@ -49,15 +50,19 @@ export function approximateTokens(fields: SummaryFields): number {
   return Math.ceil(new TextEncoder().encode(summaryText(fields)).length / 4);
 }
 
-export async function estimateTokens(spindle: SpindleAPI, userId: string, fields: SummaryFields): Promise<number> {
-  const text = summaryText(fields);
+export async function estimateTextTokens(spindle: SpindleAPI, userId: string, text: string): Promise<number> {
+  if (!text) return 0;
   try {
     const result = await spindle.tokens.countText(text, { modelSource: "main", userId });
     if (Number.isSafeInteger(result.total_tokens) && result.total_tokens > 0) return result.total_tokens;
   } catch {
     // Counting is optional on older hosts and can fail without a main profile.
   }
-  return approximateTokens(fields);
+  return Math.ceil(new TextEncoder().encode(text).length / 4);
+}
+
+export function estimateTokens(spindle: SpindleAPI, userId: string, fields: SummaryFields): Promise<number> {
+  return estimateTextTokens(spindle, userId, summaryText(fields));
 }
 
 export async function requestSummary(

@@ -1,4 +1,4 @@
-import type { CharacterDTO, ChatDTO, SpindleAPI } from "lumiverse-spindle-types";
+import type { CharacterDTO, SpindleAPI } from "lumiverse-spindle-types";
 import {
   hasSummaryText,
   isEntityId,
@@ -17,6 +17,7 @@ import {
   type SummaryFields,
 } from "./model";
 import { UserStore } from "./storage";
+import { groupIds, previewContext, registerGroupContextMacro } from "./group-context";
 import {
   RequestError,
   approximateTokens,
@@ -46,12 +47,6 @@ async function serializeWrite<T>(key: string, work: () => Promise<T>): Promise<T
 function idFrom(value: unknown): string {
   if (!isEntityId(value)) throw new RequestError("Invalid chat or character identifier.");
   return value;
-}
-
-function groupIds(chat: ChatDTO | null): string[] | null {
-  if (chat?.metadata?.group !== true) return null;
-  const ids: unknown = chat.metadata.character_ids;
-  return Array.isArray(ids) ? [...new Set(ids.filter(isEntityId))] : [];
 }
 
 function rowFor(
@@ -316,19 +311,25 @@ async function setIgnored(
 async function handleRequest(payload: Record<string, unknown>, userId: string) {
   const store = new UserStore(spindle.userStorage, userId);
   switch (payload.action) {
+    case "context-preview":
+      return previewContext(spindle, userId, store, idFrom(payload.chatId), idFrom(payload.characterId));
     case "settings":
       return settingsView(userId, store);
     case "save-settings": {
       if (!isSummarySettings(payload.settings)) throw new RequestError("Enter summarization instructions and a valid target length.");
-      const { connectionId, instructions, targetTokens } = payload.settings;
-      const settings = { schemaVersion: 1 as const, connectionId, instructions: instructions.trim(), targetTokens };
+      const { connectionId, instructions, targetTokens, contextEnabled } = payload.settings;
       return serializeWrite(`${userId}/config`, async () => {
         const current = await store.readSettings(defaultSummarySettings);
-        if (connectionId && !await spindle.connections.get(connectionId, userId)) {
+        const wasEnabled = current.contextEnabled !== false;
+        const settings = {
+          schemaVersion: 1 as const, connectionId, instructions: instructions.trim(), targetTokens,
+          contextEnabled: contextEnabled ?? wasEnabled,
+        };
+        if (connectionId !== current.connectionId && connectionId && !await spindle.connections.get(connectionId, userId)) {
           throw new RequestError("This connection profile is unavailable. Refresh and select another profile.");
         }
         if (current.connectionId !== connectionId || current.instructions !== settings.instructions ||
-            current.targetTokens !== targetTokens) {
+            current.targetTokens !== targetTokens || wasEnabled !== settings.contextEnabled) {
           await store.writeSettings(settings);
         }
         return settings;
@@ -414,4 +415,5 @@ spindle.onFrontendMessage(async (payload, userId, frontendSessionId) => {
   }
 });
 
+registerGroupContextMacro(spindle);
 spindle.log.info("Group Context Manager loaded.");

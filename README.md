@@ -3,7 +3,7 @@
 A Spindle extension in development for [Lumiverse](https://github.com/prolix-oc/Lumiverse) that provides concise supporting-character context in group roleplay without merging every character's full card.
 
 **Author:** Thanatos  
-**Status:** Stage 2 manual summarization complete. The maintainer reported that all Stage 1 and Stage 2 live acceptance checks passed in their Lumiverse installation.
+**Status:** Stage 3 group-context preview. The maintainer confirmed that Stages 1 and 2 passed in Lumiverse. Stage 3 live prompt verification is pending.
 
 ## Why?
 
@@ -19,7 +19,7 @@ Group Context Manager aims to combine the benefits of both: the focused characte
 - Display all group members in a dedicated sidebar, with per-chat Ignore/Restore controls independent of native muting.
 - Automatically exclude the focused character from supporting context.
 - Assemble supporting context dynamically from current group membership and saved summaries; never persist the assembled group object.
-- Insert context using a custom preset macro, tentatively named `{{groupContext}}`, allowing users to choose its exact placement.
+- Insert context with `{{groupContext}}` in a user-selected prompt block.
 - Skip unsupported composition modes, solo chats, and characters without summaries; provide a preview and fail safely if data is unavailable.
 
 Summaries are generated only on explicit user request. Ordinary roleplay generation will not invoke an additional LLM for this extension.
@@ -29,7 +29,7 @@ Summaries are generated only on explicit user request. Ordinary roleplay generat
 1. Set the group card composition mode to **Swap**.
 2. Generate or manually edit summaries for the characters you want available as supporting cast.
 3. In each group chat, ignore any members whose summaries should not be included (such as narrator or utility cards).
-4. Place `{{groupContext}}` in an appropriate system prompt block in your preset.
+4. Add a **System** block to your preset after the native character definitions and before chat history. Turn on macro resolution and put `{{groupContext}}` in the block.
 5. During prompt assembly, the macro returns only eligible supporting-character summaries.
 
 For example, with characters Alice, Bob, and an ignored Narrator:
@@ -48,13 +48,13 @@ Ignoring a member does not mute them, change turn selection, or delete their sum
 - **Chat preferences:** persistent user-scoped Ignore settings keyed by chat UUID.
 - **Group context builder:** transient filtering and assembly for the current generation.
 - **Custom macro:** returns formatted supporting-character context at the chosen preset position.
-- **Sidebar:** current group and character library, with manual summary editing and per-chat Ignore controls. Prompt preview is planned for Stage 3.
+- **Sidebar:** current group and character library, with per-chat Ignore controls and a supporting context preview for a selected speaker.
 
 The extension is intended to be globally installed while keeping each user's data isolated.
 
 ## API feasibility
 
-The following capabilities were checked with the standalone diagnostic and Stage 1 foundation builds.
+These results come from the standalone diagnostic, live acceptance checks, and local extension tests.
 
 | Capability | Status |
 | --- | --- |
@@ -67,7 +67,8 @@ The following capabilities were checked with the standalone diagnostic and Stage
 | Persistent storage write/read round trip | Passed in automated testing and the Stage 1 live restart check |
 | Regeneration, continuation, and utility generation handling | Pending |
 | Sidebar integration and independent Ignore settings across chats | Passed Stage 1 live checks |
-| Manual LLM summarization and regeneration | Passed automated tests and live Lumiverse connection checks. |
+| Manual LLM summarization and regeneration | Passed automated tests and live Lumiverse connection checks |
+| Stage 3 macro output and sidebar preview | Passed local tests. Live prompt verification pending. |
 
 Runtime context paths verified by the diagnostic include:
 
@@ -89,36 +90,40 @@ The resolved macro environment is preferred over raw chat metadata for determini
 - [x] Verify Stage 1 in a running Lumiverse installation.
 - [x] Implement manual LLM summarization and validation.
 - [x] Verify Stage 2 with a live Lumiverse connection profile.
-- [ ] Implement supporting context assembly and macro injection.
+- [x] Implement supporting context assembly and macro injection.
+- [ ] Verify the Stage 3 macro and preview in a running Lumiverse installation.
 - [ ] Verify persistence, isolation, regeneration, continuation, and utility-generation behavior.
 - [ ] Package and test the first installable release.
 
-## Stage 2 test installation
+## Stage 3 test installation
 
-1. If Stage 1 is already installed, switch the extension’s branch to `stage-2-manual-summarization` in **Spindle Extensions**. For a fresh installation, choose **Install from Source**, enter `https://github.com/smeikle82/lumiverse-group-contextManager`, and select that branch.
-2. Grant **Generation** alongside **Characters** and **Chats**.
-3. Open **Group Context Manager**, expand **Summarization settings**, select a saved Lumiverse connection profile, and save. You can edit the instructions and target length. The default target is approximately 400 tokens across the three fields.
-4. Open a character from the group or library and click **Generate summary** or **Regenerate summary**. The saved summary remains editable in the same form.
+1. In **Spindle Extensions**, switch the installed extension to the `stage-3-group-context` branch. For a fresh install, choose **Install from Source**, enter `https://github.com/smeikle82/lumiverse-group-contextManager`, and select that branch.
+2. In a **Swap** group with saved summaries, open **Group Context Manager → Supporting context preview**. Choose a speaker to see the included and excluded members, the formatted macro output, and its estimated token count.
+3. Add a **System** block after the native character definitions and before chat history in the preset you use for the group. Enable macro resolution and enter this as the block’s content:
+
+   ```text
+   {{groupContext}}
+   ```
+
+The macro uses the actual focused character during prompt assembly. The sidebar preview uses the speaker you choose. The **Enable group context macro** setting controls injection for your account and defaults to enabled.
 
 ### Live acceptance checks
 
-The maintainer confirmed that these checks passed on the Stage 2 build.
+1. Pick a speaker in the sidebar preview. Check that it excludes that speaker and members ignored in this chat. A muted member with a saved summary should still appear if eligible.
+2. Open Lumiverse **Dry Run** and inspect the new System block. Verify that the output follows Dry Run’s focused character. Generate two turns with different group speakers and verify that each focused character’s summary is excluded from that turn’s supporting context.
+3. Ignore a supporting member and repeat Dry Run. Restore them and check that the next eligible prompt includes their summary again. Verify that another chat’s Ignore settings are independent.
+4. Repeat Dry Run in **Merge**, **Merge Ignore Muted**, and a solo chat. The macro should resolve to an empty string in each case. In a Swap group, turn off **Enable group context macro**, save, and confirm the macro is empty. Turn it back on for normal use.
+5. Check that a normal turn with the macro makes no extra LLM request and that the formatted supporting context appears in the prompt without being appended to a chat message.
 
-1. Upgrade from Stage 1 and confirm that an existing manual summary and per-chat Ignore settings are still available.
-2. Save a connection profile and custom target in **Summarization settings**. Open the extension again and verify the settings persist.
-3. Generate a summary for a card and check that Description, Personality, and Scenario are editable and that the result shows an estimated token count. Check that the chat has no appended messages and Council has no new deliberation.
-4. Edit one of the card’s three source fields. Reopen or refresh the drawer and verify the summary is marked **Potentially outdated**. The saved text should stay the same until you edit or regenerate it. Click **Regenerate summary** and check the updated text and cleared status.
-5. Check that a normal roleplay turn makes no summarization request. If you use Lumiverse’s Request History, the extension request is a separate quiet generation.
-
-Token estimates count the saved summary text using Lumiverse’s main connection tokenizer when available. Earlier summaries have no recorded source version until reviewed and saved or regenerated. Their text is available immediately after the upgrade.
+Preview estimates count the formatted macro output using Lumiverse’s main connection tokenizer when available.
 
 ### Local development
 
-Run `npm ci`, `npm run typecheck`, and `npm test`. The tests load the built backend against a filesystem-backed stand-in for Spindle. They cover persistence, chat and account isolation, valid and invalid model responses, source changes, and concurrent edits. `npm run build` regenerates the installable bundles in `dist/`.
+Run `npm ci`, `npm run typecheck`, and `npm test`. The tests load the built backend against a filesystem-backed stand-in for Spindle. They cover persistence, chat and account isolation, model response validation, concurrent edits, and macro and preview filtering. `npm run build` regenerates the installable bundles in `dist/`.
 
 ## Privacy
 
-Group Context Manager stores settings, summaries, and Ignore preferences in Lumiverse’s user-scoped extension storage. A manual summarization request sends the card’s saved Description, Personality, and Scenario and the summarization instructions to the selected connection. Diagnostic logs, exported chats, character data, credentials, and user identifiers should not be committed to this repository.
+Group Context Manager stores settings, summaries, and Ignore preferences in Lumiverse’s user-scoped extension storage. A manual summarization request sends the card’s saved Description, Personality, and Scenario and the summarization instructions to the selected connection. Eligible summaries returned by the macro are sent as part of the regular roleplay request. Diagnostic logs, exported chats, character data, credentials, and user identifiers should not be committed to this repository.
 
 ## Disclaimer
 

@@ -13,10 +13,10 @@ type SettingsRequest = <K extends "settings" | "save-settings">(
   action: K, input: Requests[K]["input"],
 ) => Promise<Requests[K]["result"]>;
 
-export function createSummarySettings(request: SettingsRequest): HTMLDetailsElement {
+export function createSummarySettings(request: SettingsRequest, onSaved: () => void): HTMLDetailsElement {
   const section = element("details");
   section.className = "gcm-settings";
-  const heading = element("summary", "Summarization settings");
+  const heading = element("summary", "Group Context Manager settings");
   const form = element("form");
   const state = statusNode();
   const connection = element("select");
@@ -30,6 +30,12 @@ export function createSummarySettings(request: SettingsRequest): HTMLDetailsElem
   target.step = "1";
   target.required = true;
 
+  const enable = element("input");
+  enable.type = "checkbox";
+  const enableLabel = element("label");
+  enableLabel.className = "gcm-checkbox";
+  enableLabel.append(enable, document.createTextNode(" Enable group context macro"));
+
   const connectionLabel = element("label", "Lumiverse connection");
   connectionLabel.append(connection);
   const instructionsLabel = element("label", "Summarization instructions");
@@ -42,13 +48,13 @@ export function createSummarySettings(request: SettingsRequest): HTMLDetailsElem
   save.type = "submit";
   const refresh = button("Refresh profiles", () => void load());
   actions.append(save, refresh);
-  form.append(connectionLabel, instructionsLabel, targetLabel, actions);
+  form.append(enableLabel, connectionLabel, instructionsLabel, targetLabel, actions);
   section.append(heading, form, state);
 
   let loaded = false;
   let dirty = false;
   let busy = false;
-  const controls = [connection, instructions, target, save];
+  const controls = [connection, instructions, target, enable, save];
   for (const control of controls) control.disabled = true;
 
   function setBusy(value: boolean) {
@@ -90,6 +96,7 @@ export function createSummarySettings(request: SettingsRequest): HTMLDetailsElem
       if (!dirty) {
         instructions.value = view.settings.instructions;
         target.value = String(view.settings.targetTokens);
+        enable.checked = view.settings.contextEnabled !== false;
       }
       loaded = true;
     } catch (error) {
@@ -111,6 +118,7 @@ export function createSummarySettings(request: SettingsRequest): HTMLDetailsElem
       connectionId: connection.value || null,
       instructions: instructions.value.trim(),
       targetTokens: target.valueAsNumber,
+      contextEnabled: enable.checked,
     };
     if (!isSummarySettings(settings)) {
       state.textContent = "Enter summarization instructions and a valid target length.";
@@ -122,7 +130,8 @@ export function createSummarySettings(request: SettingsRequest): HTMLDetailsElem
       const saved = await request("save-settings", { settings });
       instructions.value = saved.instructions;
       dirty = false;
-      state.textContent = "Summarization settings saved.";
+      state.textContent = "Settings saved.";
+      onSaved();
     } catch (error) {
       state.textContent = message(error);
     } finally {

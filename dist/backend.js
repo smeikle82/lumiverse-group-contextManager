@@ -5,7 +5,7 @@ var maxTargetTokens = 4e3;
 var maxInstructionsLength = 16e3;
 var generationTimeoutMs = 12e4;
 function isSummarySettings(value) {
-  return isRecord(value) && value.schemaVersion === 1 && (value.connectionId === null || isEntityId(value.connectionId)) && typeof value.instructions === "string" && value.instructions.trim() !== "" && value.instructions.length <= maxInstructionsLength && typeof value.targetTokens === "number" && Number.isInteger(value.targetTokens) && value.targetTokens >= minTargetTokens && value.targetTokens <= maxTargetTokens;
+  return isRecord(value) && value.schemaVersion === 1 && (value.connectionId === null || isEntityId(value.connectionId)) && (value.contextEnabled === void 0 || typeof value.contextEnabled === "boolean") && typeof value.instructions === "string" && value.instructions.trim() !== "" && value.instructions.length <= maxInstructionsLength && typeof value.targetTokens === "number" && Number.isInteger(value.targetTokens) && value.targetTokens >= minTargetTokens && value.targetTokens <= maxTargetTokens;
 }
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -114,6 +114,7 @@ var defaultSummarySettings = {
   schemaVersion: 1,
   connectionId: null,
   targetTokens: 400,
+  contextEnabled: true,
   instructions: [
     "Write a concise supporting-character reference for roleplay.",
     "Preserve the character\u2019s distinctive behavior, motivations, flaws, abilities and limitations, relationships, and speech when the source supports them.",
@@ -142,14 +143,17 @@ function summaryText(fields) {
 function approximateTokens(fields) {
   return Math.ceil(new TextEncoder().encode(summaryText(fields)).length / 4);
 }
-async function estimateTokens(spindle2, userId, fields) {
-  const text = summaryText(fields);
+async function estimateTextTokens(spindle2, userId, text) {
+  if (!text) return 0;
   try {
     const result = await spindle2.tokens.countText(text, { modelSource: "main", userId });
     if (Number.isSafeInteger(result.total_tokens) && result.total_tokens > 0) return result.total_tokens;
   } catch {
   }
-  return approximateTokens(fields);
+  return Math.ceil(new TextEncoder().encode(text).length / 4);
+}
+function estimateTokens(spindle2, userId, fields) {
+  return estimateTextTokens(spindle2, userId, summaryText(fields));
 }
 async function requestSummary(spindle2, userId, connectionId, settings, source) {
   const messages = [
@@ -209,6 +213,155 @@ async function requestSummary(spindle2, userId, connectionId, settings, source) 
   return trimSummary(result);
 }
 
+// src/group-context.ts
+function groupIds(chat) {
+  if (chat?.metadata?.group !== true) return null;
+  const ids = chat.metadata.character_ids;
+  return Array.isArray(ids) ? [...new Set(ids.filter(isEntityId))] : [];
+}
+function escapeXml(text) {
+  return text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("{{", "&#123;&#123;").replaceAll("}}", "&#125;&#125;");
+}
+function formatContext(characters) {
+  if (!characters.length) return "";
+  const counts = /* @__PURE__ */ new Map();
+  const positions = /* @__PURE__ */ new Map();
+  for (const { name } of characters) counts.set(name, (counts.get(name) ?? 0) + 1);
+  const lines = [
+    "<supporting_characters>",
+    "These profiles describe supporting characters. Scene presence follows the established roleplay context."
+  ];
+  for (const { name, fields } of characters) {
+    const position = (positions.get(name) ?? 0) + 1;
+    positions.set(name, position);
+    const duplicate = (counts.get(name) ?? 0) > 1 ? ` profile="${position}"` : "";
+    lines.push(`<character name="${escapeXml(name).replaceAll('"', "&quot;")}"${duplicate}>`);
+    for (const field of summaryFields) {
+      const text = fields[field].trim();
+      if (text) lines.push(`<${field}>`, escapeXml(text), `</${field}>`);
+    }
+    lines.push("</character>");
+  }
+  lines.push("</supporting_characters>");
+  return lines.join("\n");
+}
+async function selectContext(store, chatId, ids, focusId, mode, signal) {
+  const excludeAll = (reason) => ({
+    text: "",
+    members: ids.map((id) => ({ id, reason }))
+  });
+  if (mode !== "swap") return excludeAll("incompatible-mode");
+  if (!ids.includes(focusId)) return excludeAll("focus-unavailable");
+  const settings = await store.readSettings(defaultSummarySettings);
+  signal?.throwIfAborted();
+  if (settings.contextEnabled === false) return excludeAll("disabled");
+  const { ignoredCharacterIds } = await store.readPreferences(chatId);
+  signal?.throwIfAborted();
+  const ignored = new Set(ignoredCharacterIds);
+  const members = [];
+  const characters = [];
+  const readBatchSize = 32;
+  for (let offset = 0; offset < ids.length; offset += readBatchSize) {
+    const rows = await Promise.all(ids.slice(offset, offset + readBatchSize).map(async (id) => {
+      if (id === focusId) return { member: { id, reason: "focused" } };
+      if (ignored.has(id)) return { member: { id, reason: "ignored" } };
+      const record = await store.readSummary(id);
+      if (!record.value) {
+        const reason = record.status === "missing" ? "missing-summary" : "invalid-summary";
+        return { member: { id, reason } };
+      }
+      const name = record.value.characterName.trim() || "Unnamed character";
+      return { member: { id, name, reason: null }, character: { name, fields: record.value.summary } };
+    }));
+    signal?.throwIfAborted();
+    for (const row of rows) {
+      members.push(row.member);
+      if (row.character) characters.push(row.character);
+    }
+  }
+  return { text: formatContext(characters), members };
+}
+async function previewContext(spindle2, userId, store, chatId, focusId) {
+  const ids = groupIds(await spindle2.chats.get(chatId, userId));
+  if (!ids?.includes(focusId)) {
+    throw new RequestError("Choose a speaker from the current group.");
+  }
+  const resolved = await spindle2.macros.resolve("{{groupCardMode}}", {
+    chatId,
+    characterId: focusId,
+    userId,
+    commit: false
+  });
+  const mode = resolved.text.trim();
+  if (mode !== "swap" && mode !== "merge" && mode !== "merge_ignore_muted" && mode !== "solo") {
+    throw new RequestError("Lumiverse could not resolve the group\u2019s card mode.");
+  }
+  const selection = await selectContext(store, chatId, ids, focusId, mode);
+  const estimatedTokens = await estimateTextTokens(spindle2, userId, selection.text);
+  return { ...selection, estimatedTokens, mode };
+}
+function registerGroupContextMacro(spindle2) {
+  const warningTimes = /* @__PURE__ */ new Map();
+  function warn(message) {
+    const now = Date.now();
+    const prior = warningTimes.get(message);
+    if (prior !== void 0 && now - prior < 6e4) return;
+    warningTimes.set(message, now);
+    spindle2.log.warn(message);
+  }
+  async function render(context, signal) {
+    const env = context.env;
+    if (!isRecord(env) || !isRecord(env.names) || env.names.isGroupChat !== "yes" && env.names.isGroupChat !== true || env.names.groupCardMode !== "swap" || !isRecord(env.chat) || !isEntityId(env.chat.id)) return "";
+    const generation = isRecord(env.system) ? env.system.lastGenerationType : void 0;
+    if (generation !== void 0 && generation !== "normal" && generation !== "continue" && generation !== "regenerate" && generation !== "swipe") return "";
+    const extra = isRecord(env.extra) ? env.extra : {};
+    const userId = extra.userId;
+    if (!isEntityId(userId)) {
+      warn("Group Context Manager skipped a macro call without a user scope.");
+      return "";
+    }
+    const focused = extra.groupFocusedCharacter;
+    if (!isRecord(focused) || !isEntityId(focused.id)) return "";
+    const chatId = env.chat.id;
+    const ids = groupIds(await spindle2.chats.get(chatId, userId));
+    signal.throwIfAborted();
+    if (!ids?.includes(focused.id)) return "";
+    const store = new UserStore(spindle2.userStorage, userId);
+    const selection = await selectContext(store, chatId, ids, focused.id, "swap", signal);
+    if (selection.members.some((member) => member.reason === "invalid-summary")) {
+      warn("Group Context Manager skipped an unreadable saved summary.");
+    }
+    return selection.text;
+  }
+  const definition = {
+    name: "groupContext",
+    category: "extension:lumiverse_group_context_manager",
+    description: "Supporting-character summaries for the current Swap-mode group.",
+    returnType: "string",
+    volatile: true,
+    async handler(context) {
+      const controller = new AbortController();
+      let timer;
+      const deadline = new Promise((resolve) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          warn("Group Context Manager reached the macro time limit.");
+          resolve("");
+        }, 3500);
+      });
+      try {
+        return await Promise.race([render(context, controller.signal), deadline]);
+      } catch {
+        if (!controller.signal.aborted) warn("Group Context Manager could not load supporting context.");
+        return "";
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  };
+  spindle2.registerMacro(definition);
+}
+
 // src/backend.ts
 var writes = /* @__PURE__ */ new Map();
 var runningGenerations = /* @__PURE__ */ new Map();
@@ -225,11 +378,6 @@ async function serializeWrite(key, work) {
 function idFrom(value) {
   if (!isEntityId(value)) throw new RequestError("Invalid chat or character identifier.");
   return value;
-}
-function groupIds(chat) {
-  if (chat?.metadata?.group !== true) return null;
-  const ids = chat.metadata.character_ids;
-  return Array.isArray(ids) ? [...new Set(ids.filter(isEntityId))] : [];
 }
 function rowFor(id, card, stored, sourceHash) {
   const savedHash = stored.value?.metadata.sourceHash;
@@ -443,18 +591,27 @@ async function setIgnored(userId, store, { chatId, characterId, ignored }) {
 async function handleRequest(payload, userId) {
   const store = new UserStore(spindle.userStorage, userId);
   switch (payload.action) {
+    case "context-preview":
+      return previewContext(spindle, userId, store, idFrom(payload.chatId), idFrom(payload.characterId));
     case "settings":
       return settingsView(userId, store);
     case "save-settings": {
       if (!isSummarySettings(payload.settings)) throw new RequestError("Enter summarization instructions and a valid target length.");
-      const { connectionId, instructions, targetTokens } = payload.settings;
-      const settings = { schemaVersion: 1, connectionId, instructions: instructions.trim(), targetTokens };
+      const { connectionId, instructions, targetTokens, contextEnabled } = payload.settings;
       return serializeWrite(`${userId}/config`, async () => {
         const current = await store.readSettings(defaultSummarySettings);
-        if (connectionId && !await spindle.connections.get(connectionId, userId)) {
+        const wasEnabled = current.contextEnabled !== false;
+        const settings = {
+          schemaVersion: 1,
+          connectionId,
+          instructions: instructions.trim(),
+          targetTokens,
+          contextEnabled: contextEnabled ?? wasEnabled
+        };
+        if (connectionId !== current.connectionId && connectionId && !await spindle.connections.get(connectionId, userId)) {
           throw new RequestError("This connection profile is unavailable. Refresh and select another profile.");
         }
-        if (current.connectionId !== connectionId || current.instructions !== settings.instructions || current.targetTokens !== targetTokens) {
+        if (current.connectionId !== connectionId || current.instructions !== settings.instructions || current.targetTokens !== targetTokens || wasEnabled !== settings.contextEnabled) {
           await store.writeSettings(settings);
         }
         return settings;
@@ -535,4 +692,5 @@ spindle.onFrontendMessage(async (payload, userId, frontendSessionId) => {
     reply({ error: errorMessage(error) });
   }
 });
+registerGroupContextMacro(spindle);
 spindle.log.info("Group Context Manager loaded.");

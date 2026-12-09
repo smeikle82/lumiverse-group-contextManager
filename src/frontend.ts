@@ -1,5 +1,6 @@
 import type { SpindleFrontendContext } from "lumiverse-spindle-types";
 import { createSummarySettings } from "./settings-ui";
+import { createContextPreview } from "./context-preview-ui";
 import { button, element, message, statusNode } from "./ui";
 import {
   generationTimeoutMs,
@@ -38,7 +39,13 @@ const styles = `
   .gcm-foundation button:disabled { cursor: default; opacity: .55; }
   .gcm-foundation input, .gcm-foundation textarea, .gcm-foundation select { box-sizing: border-box; width: 100%; }
   .gcm-settings label, .gcm-settings select, .gcm-settings input { display: block; margin: 4px 0; }
-  .gcm-settings summary { cursor: pointer; }
+  .gcm-settings summary, .gcm-preview summary { cursor: pointer; }
+  .gcm-settings .gcm-checkbox input { display: inline; width: auto; }
+  .gcm-preview select { display: block; margin-top: 4px; }
+  .gcm-preview pre {
+    white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; max-height: 360px;
+    padding: 8px; background: var(--lumiverse-fill-subtle, transparent);
+  }
   .gcm-foundation textarea { display: block; min-height: 66px; resize: vertical; margin: 4px 0 8px; }
   .gcm-foundation ul { padding: 0; margin: 6px 0; list-style: none; }
   .gcm-row { border-top: 1px solid var(--lumiverse-border, #777); padding: 8px 0; }
@@ -105,7 +112,10 @@ export function setup(ctx: SpindleFrontendContext) {
   });
   const removeStyle = ctx.dom.addStyle(styles);
   const backend = connect(ctx);
-  const settings = createSummarySettings(backend.request);
+  const preview = createContextPreview(
+    input => backend.request("context-preview", input), () => ctx.getActiveChat().chatId,
+  );
+  const settings = createSummarySettings(backend.request, () => void preview.refresh());
   const root = element("div");
   root.className = "gcm-foundation";
   tab.root.append(root);
@@ -132,7 +142,7 @@ export function setup(ctx: SpindleFrontendContext) {
   const libraryStatus = statusNode();
   const libraryList = element("ul");
   library.append(element("h3", "Character library"), search, libraryStatus, libraryList);
-  root.append(settings, groupSection, editor, library);
+  root.append(settings, groupSection, preview.root, editor, library);
 
   let cards: CharacterRow[] = [];
   let activeGroupChat: string | null = null;
@@ -186,6 +196,7 @@ export function setup(ctx: SpindleFrontendContext) {
   async function loadGroup() {
     const request = ++groupRequest;
     const chatId = ctx.getActiveChat().chatId;
+    if (chatId !== activeGroupChat) preview.setGroup(chatId, null);
     activeGroupChat = chatId;
     groupTitle.textContent = "Current group";
     groupList.replaceChildren();
@@ -195,6 +206,7 @@ export function setup(ctx: SpindleFrontendContext) {
     try {
       const group = await backend.request("group", { chatId });
       if (request !== groupRequest || ctx.getActiveChat().chatId !== chatId) return;
+      preview.setGroup(chatId, group);
       if (!group) {
         groupStatus.textContent = "Open a group chat to manage its members.";
         return;
@@ -204,6 +216,7 @@ export function setup(ctx: SpindleFrontendContext) {
       groupStatus.textContent = group.members.length ? "" : "This group has no members.";
     } catch (error) {
       if (request === groupRequest && ctx.getActiveChat().chatId === chatId) {
+        preview.setGroup(chatId, null);
         groupStatus.textContent = message(error);
       }
     }
@@ -413,7 +426,8 @@ export function setup(ctx: SpindleFrontendContext) {
       const fields = event.changedFields;
       if (!Array.isArray(fields) || fields.some(field =>
         field === "name" || field === "metadata" || field === "metadata.group" ||
-        field === "metadata.character_ids" || field === "metadata.muted_character_ids",
+        field === "metadata.character_ids" || field === "metadata.muted_character_ids" ||
+        field === "metadata.group_card_mode",
       )) void loadGroup();
     }),
     ...["CHARACTER_CREATED", "CHARACTER_EDITED", "CHARACTER_DELETED"].map(event => ctx.events.on(event, () => {
@@ -429,6 +443,7 @@ export function setup(ctx: SpindleFrontendContext) {
     ++catalogRequest;
     ++selection;
     for (const unsubscribe of listeners) unsubscribe();
+    preview.setGroup(null, null);
     backend.close();
     removeStyle();
     tab.destroy();

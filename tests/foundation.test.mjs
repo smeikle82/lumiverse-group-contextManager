@@ -40,6 +40,10 @@ async function fixture(t) {
   };
   const llmRequests = [];
   const tokenRequests = [];
+  const storageReads = [];
+  const warnings = [];
+  const previewResolves = [];
+  let shouldFailRead = false;
   let answer = async () => ({ content: JSON.stringify(fields), finish_reason: "stop" });
   let generationGranted = true;
   let shouldFailMove = false;
@@ -49,13 +53,25 @@ async function fixture(t) {
 
   async function boot() {
     let handler;
+    let macro;
     const replies = new Map();
     globalThis.spindle = {
       onFrontendMessage(callback) { handler = callback; },
       sendToFrontend(reply, userId, session) {
         replies.set(reply.requestId, { ...reply, userId, session });
       },
-      log: { info() {} },
+      log: { info() {}, warn(message) { warnings.push(message); } },
+      registerMacro(def) { macro = def; },
+      macros: {
+        async resolve(template, input) {
+          previewResolves.push({ template, input });
+          const chat = chats[input.userId][input.chatId];
+          const text = chat?.metadata.group
+            ? (chat.metadata.effectiveMode ?? chat.metadata.group_card_mode ?? "swap")
+            : "solo";
+          return { text, diagnostics: [] };
+        },
+      },
       characters: {
         async list({ userId, offset, limit }) {
           if (!permissionsGranted) throw new Error("PERMISSION_DENIED: characters");
@@ -99,6 +115,8 @@ async function fixture(t) {
           }
         },
         async read(name, userId) {
+          storageReads.push({ name, userId });
+          if (shouldFailRead) throw new Error("Private account or filepath");
           try {
             return await readFile(path(userId, name), "utf8");
           } catch (error) {
@@ -123,7 +141,7 @@ async function fixture(t) {
     };
     await import(`../dist/backend.js?boot=${++bootNumber}`);
 
-    return async (action, input = {}, userId = "alice") => {
+    const call = async (action, input = {}, userId = "alice") => {
       const requestId = `request-${++requestNumber}`;
       await handler({ type: "gcm-request", action, requestId, ...input }, userId, "originating-tab");
       const reply = replies.get(requestId);
@@ -135,10 +153,12 @@ async function fixture(t) {
       assert.deepEqual(reply.session, { frontendSessionId: "originating-tab" });
       return reply.error ? { error: reply.error } : reply.result;
     };
+    return Object.assign(call, { macro });
   }
 
   return {
-    boot, cards, chats, path, profiles, llmRequests, tokenRequests,
+    boot, cards, chats, path, profiles, llmRequests, tokenRequests, previewResolves, storageReads, warnings,
+    failReads(value) { shouldFailRead = value; },
     setAnswer(callback) { answer = callback; },
     allowGeneration(value) { generationGranted = value; },
     failMove(value) { shouldFailMove = value; },
@@ -420,4 +440,178 @@ test("in-flight generation cannot overwrite an edit or a changed character sourc
   pending.release();
   assert.match((await pending.result).error, /changed while generation ran/);
   assert.equal((await call("character", { characterId: "char-a" })).summaryStatus, "missing");
+});
+
+function macroEnv({
+  userId = "alice", chatId = "chat-a", focused = "char-a",
+  group = "yes", mode = "swap", generation = "normal", commit = true,
+} = {}) {
+  return {
+    commit,
+    env: {
+      names: { isGroupChat: group, groupCardMode: mode },
+      chat: { id: chatId },
+      system: { lastGenerationType: generation },
+      extra: { userId, groupFocusedCharacter: { id: focused }, characterId: "narrator" },
+    },
+  };
+}
+
+test("groupContext uses the resolved Swap mode and the actual focused UUID in Dry Run and committed calls", async t => {
+  const env = await fixture(t);
+  const call = await env.boot();
+  assert.equal(call.macro.name, "groupContext");
+  assert.equal(call.macro.volatile, true);
+  assert.equal(typeof call.macro.handler, "function");
+
+  await save(call, "char-a", { ...fields, description: "Focused twin." });
+  await save(call, "char-b", { ...fields, description: "Muted supporting twin." });
+  await save(call, "narrator", { ...fields, description: "Utility profile." });
+  await ignored(call, "chat-a", "narrator");
+
+  const writes = env.writes();
+  const reads = env.storageReads.length;
+  env.chats.alice["chat-a"].metadata.group_card_mode = "merge";
+  const committed = await call.macro.handler(macroEnv());
+  assert.match(committed, /^<supporting_characters>/);
+  assert.match(committed, /<character name="Same name">/);
+  assert.match(committed, /<description>\nMuted supporting twin\.\n<\/description>/);
+  assert.doesNotMatch(committed, /Focused twin|Utility profile|char-b|narrator/);
+  assert.ok(!env.storageReads.slice(reads).some(read =>
+    read.name === "characters/char-a.json" || read.name === "characters/narrator.json"));
+
+  assert.equal(await call.macro.handler(macroEnv({ commit: false })), committed);
+  const switchedFocus = await call.macro.handler(macroEnv({ focused: "char-b", generation: "regenerate" }));
+  assert.match(switchedFocus, /Focused twin/);
+  assert.doesNotMatch(switchedFocus, /Muted supporting twin/);
+
+  const narrator = await call.macro.handler(macroEnv({ focused: "narrator", generation: "continue" }));
+  assert.match(narrator, /name="Same name" profile="1"/);
+  assert.match(narrator, /name="Same name" profile="2"/);
+  assert.doesNotMatch(narrator, /Utility profile/);
+  assert.equal(await call.macro.handler(macroEnv({ mode: "merge" })), "");
+  assert.equal(await call.macro.handler(macroEnv({ mode: "merge_ignore_muted" })), "");
+  assert.equal(await call.macro.handler(macroEnv({ group: "no", chatId: "solo" })), "");
+  assert.equal(await call.macro.handler(macroEnv({ focused: "unknown-member" })), "");
+  assert.equal(await call.macro.handler(macroEnv({ focused: "" })), "");
+  assert.equal(await call.macro.handler(macroEnv({ generation: "impersonate" })), "");
+  assert.equal(await call.macro.handler(macroEnv({ generation: "quiet" })), "");
+  assert.equal(env.writes(), writes);
+  assert.equal(env.llmRequests.length, 0);
+  assert.equal(env.previewResolves.length, 0);
+});
+
+test("transient macro output is scoped by account and chat and escapes literal markup and macro syntax", async t => {
+  const env = await fixture(t);
+  const call = await env.boot();
+  env.cards.alice[1].name = 'R&D "Guest" <Other>';
+  await save(call, "char-b", {
+    description: 'Uses </description> {{char}} & keeps a radio.',
+    personality: "",
+    scenario: "",
+  });
+  await save(call, "char-b", { ...fields, description: "Bob-only text." }, null, "bob").then(reply => {
+    assert.match(reply.error, /unavailable/);
+  });
+  await ignored(call, "chat-a", "char-b");
+  assert.equal(await call.macro.handler(macroEnv()), "");
+  const output = await call.macro.handler(macroEnv({ chatId: "chat-b" }));
+  assert.match(output, /name="R&amp;D &quot;Guest&quot; &lt;Other&gt;"/);
+  assert.match(output, /&lt;\/description&gt; &#123;&#123;char&#125;&#125; &amp;/);
+  assert.doesNotMatch(output, /\{\{|Bob-only text|<personality>|<scenario>/);
+  assert.equal(await call.macro.handler(macroEnv({ userId: "bob", chatId: "chat-b" })), "");
+  env.chats.bob["chat-a"].metadata.character_ids.push("char-b");
+  assert.equal(await call.macro.handler(macroEnv({ userId: "bob" })), "");
+
+  env.chats.alice["chat-b"].metadata.character_ids = ["char-a"];
+  assert.equal(await call.macro.handler(macroEnv({ chatId: "chat-b" })), "");
+  env.chats.alice["chat-b"].metadata.character_ids.push("char-b");
+  assert.equal(await call.macro.handler(macroEnv({ chatId: "chat-b" })), output);
+});
+
+test("preview shares macro filtering, resolves native mode without a commit, and counts formatted output", async t => {
+  const env = await fixture(t);
+  const call = await env.boot();
+  await save(call, "char-a");
+  await save(call, "char-b");
+  env.chats.alice["chat-a"].metadata.effectiveMode = "swap";
+  env.chats.alice["chat-a"].metadata.group_card_mode = "merge";
+  const input = { chatId: "chat-a", characterId: "char-a" };
+  const preview = await call("context-preview", input);
+  assert.deepEqual(env.previewResolves[0], {
+    template: "{{groupCardMode}}",
+    input: { chatId: "chat-a", characterId: "char-a", userId: "alice", commit: false },
+  });
+  assert.equal(preview.mode, "swap");
+  assert.equal(preview.estimatedTokens, 19);
+  assert.equal(env.tokenRequests.at(-1).text, preview.text);
+  assert.equal(preview.text, await call.macro.handler(macroEnv()));
+  assert.deepEqual(preview.members, [
+    { id: "char-a", reason: "focused" },
+    { id: "char-b", name: "Same name", reason: null },
+    { id: "narrator", reason: "missing-summary" },
+  ]);
+  await ignored(call, "chat-a", "char-b");
+  const ignoredMember = await call("context-preview", input);
+  assert.equal(ignoredMember.members[1].reason, "ignored");
+  assert.equal(ignoredMember.text, "");
+  assert.equal(ignoredMember.estimatedTokens, 0);
+
+  env.chats.alice["chat-a"].metadata.effectiveMode = "merge_ignore_muted";
+  const merge = await call("context-preview", input);
+  assert.equal(merge.mode, "merge_ignore_muted");
+  assert.ok(merge.members.every(member => member.reason === "incompatible-mode"));
+  assert.match((await call("context-preview", { ...input, chatId: "chat-b" }, "bob")).error, /current group/);
+  assert.equal(env.llmRequests.length, 0);
+});
+
+test("stage 2 settings stay compatible and user-scoped disablement and read failures return empty context", async t => {
+  const env = await fixture(t);
+  const call = await env.boot();
+  const settings = await configure(call);
+  const oldSettings = { ...settings };
+  delete oldSettings.contextEnabled;
+  await writeFile(env.path("alice", "config.json"), JSON.stringify(oldSettings));
+  await save(call, "char-b");
+  await save(call, "narrator");
+  assert.match(await call.macro.handler(macroEnv()), /supporting_characters/);
+
+  await call("save-settings", { settings: { ...oldSettings, contextEnabled: false } });
+  const restarted = await env.boot();
+  assert.equal(await restarted.macro.handler(macroEnv()), "");
+  const previewInput = { chatId: "chat-a", characterId: "char-a" };
+  const disabled = await restarted("context-preview", previewInput);
+  assert.ok(disabled.members.every(member => member.reason === "disabled"));
+  assert.equal((await restarted("settings", {}, "bob")).settings.contextEnabled, true);
+
+  await restarted("save-settings", { settings: { ...oldSettings, contextEnabled: true } });
+  await writeFile(env.path("alice", "characters/char-b.json"), '{"schemaVersion":99}');
+  const invalid = await restarted("context-preview", previewInput);
+  assert.equal(invalid.members[1].reason, "invalid-summary");
+  assert.match(await restarted.macro.handler(macroEnv()), /supporting_characters/);
+  assert.equal(env.warnings.filter(warning => warning.includes("unreadable saved summary")).length, 1);
+  const writes = env.writes();
+  env.failReads(true);
+  assert.equal(await restarted.macro.handler(macroEnv()), "");
+  assert.equal(await restarted.macro.handler(macroEnv()), "");
+  assert.equal(await restarted.macro.handler(macroEnv({ userId: "" })), "");
+  assert.equal(env.warnings.filter(warning => warning.includes("could not load")).length, 1);
+  assert.ok(env.warnings.every(warning => !/alice|Private account/.test(warning)));
+  assert.equal(env.writes(), writes);
+});
+
+test("a slow lookup returns empty before Spindle’s macro timeout", async t => {
+  const env = await fixture(t);
+  const call = await env.boot();
+  const blocked = Promise.withResolvers();
+  globalThis.spindle.chats.get = () => blocked.promise;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pending = call.macro.handler(macroEnv());
+  t.mock.timers.tick(3500);
+  assert.equal(await pending, "");
+  assert.equal(env.storageReads.length, 0);
+  blocked.resolve(env.chats.alice["chat-a"]);
+  await Promise.resolve();
+  assert.equal(env.storageReads.length, 0);
+  assert.match(env.warnings[0], /macro time limit/);
 });
