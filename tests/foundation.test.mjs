@@ -306,6 +306,7 @@ test("manual generation uses only the source fields and the requesting user’s 
   assert.equal(request.userId, "alice");
   assert.equal(request.type, "quiet");
   assert.equal(request.connection_id, "alice-profile");
+  assert.equal(request.parameters.max_tokens, 16384);
   assert.equal(Object.hasOwn(request, "chatId"), false);
   assert.equal(Object.hasOwn(request, "tools"), false);
   assert.deepEqual(request.messages.map(msg => msg.role), ["system", "user"]);

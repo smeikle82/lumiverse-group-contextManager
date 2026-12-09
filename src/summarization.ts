@@ -94,7 +94,7 @@ export async function requestSummary(
       connection_id: connectionId,
       // Give the provider room for valid JSON and any reasoning budget. The
       // requested summary length is a prompt guideline applied to the text.
-      parameters: { max_tokens: Math.max(4096, settings.targetTokens * 3) },
+      parameters: { max_tokens: 16384 },
       messages,
       signal,
     });

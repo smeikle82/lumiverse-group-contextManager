@@ -3,7 +3,7 @@
 A Spindle extension for [Lumiverse](https://github.com/prolix-oc/Lumiverse) that adds concise supporting-character context to Swap-mode group chats.
 
 **Author:** Thanatos  
-**Stable version:** v0.1.0
+**Stable version:** v0.1.1
 
 ## Why?
 
@@ -23,6 +23,8 @@ Group Context Manager aims to combine the benefits of both: the focused characte
 - Skip unsupported composition modes, solo chats, and characters without summaries; provide a preview and fail safely if data is unavailable.
 
 Summaries are generated only on explicit user request. Ordinary roleplay generation will not invoke an additional LLM for this extension.
+
+Manual summarization requests use a fixed maximum output budget of 16,384 tokens to accommodate reasoning models and JSON output. The configurable target summary length remains independent of this budget; the model/provider may enforce its own limits.
 
 ## Intended workflow
 
