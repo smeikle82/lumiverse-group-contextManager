@@ -107,11 +107,21 @@ The resolved macro environment is preferred over raw chat metadata for determini
    {{groupContext}}
    ```
 
-The macro uses the actual focused character during prompt assembly. The sidebar preview uses the speaker you choose. The **Enable group context macro** setting controls injection for your account and defaults to enabled.
+The macro uses the actual focused character during prompt assembly. The sidebar preview uses the speaker you choose.
 
 ### Recover a checkout missing its manifest
 
-If a failed branch switch leaves Spindle reporting that the manifest is missing, restore the extension's existing Git checkout before retrying the branch switch. For a fresh install, select the release candidate branch in the branch picker. The default GitHub branch currently contains project documentation. The extension’s per-user data is stored separately from its Git checkout.
+The default GitHub branch currently contains project documentation. If Spindle reports a missing manifest after a branch switch, restore a valid manifest in the existing Git checkout. In PowerShell, set `$repo` to the full extension `repo` path shown in the error, then run the following commands.
+
+```powershell
+if (-not (Test-Path (Join-Path $repo '.git'))) { throw 'Expected the extension Git checkout.' }
+git -C $repo fetch origin refs/heads/stage-3-group-context
+if ($LASTEXITCODE -ne 0) { throw 'Could not fetch Stage 3.' }
+git -C $repo switch --detach FETCH_HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Could not restore the Stage 3 checkout.' }
+```
+
+Refresh Spindle Extensions and select `stage-4-release-candidate` in the extension’s branch menu. The per-user summaries and Ignore settings live outside the Git checkout.
 
 ### Release candidate acceptance on your installation
 
@@ -122,7 +132,7 @@ If a failed branch switch leaves Spindle reporting that the manifest is missing,
 
 ### Integration results
 
-The candidate was installed through Spindle on Lumiverse 1.2.5. The integration check used synthetic cards, two accounts, isolated storage, and a simulated provider response. It covered the real Spindle process, restart, prompt assembly, committed generation, account and chat isolation, and group membership changes. Normal generation and swipe also passed with SimTracker, Action Resolver, Swipe Scrubber, and Lumi Send-Button running alongside it. The Send-Button backend logged Generation-permission notices during its own startup.
+The candidate was installed from an extracted ZIP and upgraded in place from the Stage 3 GitHub branch through Spindle on Lumiverse 1.2.5 (Linux). Both runs preserved the expected storage state. The integration check used synthetic cards, two accounts, isolated storage, and a simulated provider response. It covered the real Spindle process, restart, prompt assembly, committed generation, account and chat isolation, and group membership changes. Normal generation and swipe also passed with SimTracker, Action Resolver, Swipe Scrubber, and Lumi Send-Button running alongside it. The Send-Button backend logged Generation-permission notices during its own startup.
 
 On one local run with 24 synthetic cards and the o200k tokenizer, the prompt measured 192 tokens in Swap, 865 tokens in Swap with Group Context Manager, and 4,102 tokens in Merge. Across 20 warmed calls, the macro took about 1 ms median. The results depend on card content, summaries, tokenizer, and host. The drawer’s estimate counts the formatted macro output.
 
