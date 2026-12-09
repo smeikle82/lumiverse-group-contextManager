@@ -209,9 +209,9 @@ try {
   if (gitUpgrade) {
     const installed = await manager.install(expectedManifest.github, {
       installScope: "operator",
-      branch: "stage-3-group-context",
+      branch: "stage-4-release-candidate",
     });
-    assert.equal(installed.version, "0.1.0-stage.3");
+    assert.equal(installed.version, "0.1.0-rc.1");
     manifests.unshift(await manager.getManifest(gcmId));
     result.imported.unshift(installed);
   }
@@ -252,12 +252,12 @@ try {
   if (gitUpgrade) {
     await lifecycle.stopExtension(gcm.id);
     await lifecycle.settleRuntimeBoundary();
-    const upgraded = await manager.switchBranch(gcmId, "stage-4-release-candidate");
+    const upgraded = await manager.switchBranch(gcmId, "main");
     assert.equal(upgraded.id, gcm.id);
     assert.equal(upgraded.version, expectedManifest.version);
     await lifecycle.settleRuntimeBoundary();
     await lifecycle.startExtension(gcm.id);
-    check(`Switched the installed Stage 3 checkout to ${upgraded.version} without reinstalling`);
+    check(`Switched the installed release candidate to ${upgraded.version} without reinstalling`);
   } else {
     await lifecycle.restartExtension(gcm.id);
   }

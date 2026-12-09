@@ -3,7 +3,7 @@
 A Spindle extension for [Lumiverse](https://github.com/prolix-oc/Lumiverse) that adds concise supporting-character context to Swap-mode group chats.
 
 **Author:** Thanatos  
-**Status:** v0.1.0 release candidate. Stages 1–3 passed in the maintainer’s Lumiverse installation. Stage 4 integration checks passed on a disposable Lumiverse host with a simulated model provider.
+**Status:** v0.1.0. The maintainer confirmed the release candidate on Windows, and the integration suite passed using Lumiverse’s Spindle runtime and a simulated model provider.
 
 ## Why?
 
@@ -94,11 +94,11 @@ The resolved macro environment is preferred over raw chat metadata for determini
 - [x] Verify the Stage 3 macro and preview in a running Lumiverse installation.
 - [x] Verify persistence, isolation, regeneration, continuation, swipe, and impersonation on a local Lumiverse host.
 - [x] Package the first installable release candidate.
-- [ ] Confirm the release candidate on the maintainer’s installation and publish stable v0.1.0.
+- [x] Confirm the release candidate on the maintainer’s installation and publish stable v0.1.0.
 
 ## Installation
 
-1. In **Spindle Extensions**, choose **Install from Source**, enter `https://github.com/smeikle82/lumiverse-group-contextManager`, and select the `stage-4-release-candidate` branch. If Stage 3 is already installed, use its branch menu to switch to the candidate.
+1. In **Spindle Extensions**, choose **Install from Source**, enter `https://github.com/smeikle82/lumiverse-group-contextManager`, and install the default branch. To upgrade an existing preview or release candidate, select `main` in the extension’s branch menu.
 2. Enable the extension and confirm it has **Characters** and **Chats** permissions. Grant **Generation** to generate summaries with a saved Lumiverse connection. Manual summaries and the group context macro also work with Generation permission off.
 3. Open the **Group Context Manager** drawer. To generate summaries, select and save a connection under **Group Context Manager settings**. **Enable group context macro** defaults to on. With a **Swap** group open, choose a speaker in **Supporting context preview** to see the formatted text, token estimate, and reasons for exclusion.
 4. Add an enabled **System** block to the preset that group uses. Place it after the native character definitions and before chat history. Enable macro resolution and use the following block content.
@@ -111,7 +111,7 @@ The macro uses the actual focused character during prompt assembly. The sidebar 
 
 ### Recover a checkout missing its manifest
 
-The default GitHub branch currently contains project documentation. If Spindle reports a missing manifest after a branch switch, restore a valid manifest in the existing Git checkout. In PowerShell, set `$repo` to the full extension `repo` path shown in the error, then run the following commands.
+If Spindle reports a missing manifest after a branch switch, refresh the existing Git checkout from a branch with a valid manifest. In PowerShell, set `$repo` to the full extension `repo` path shown in the error, then run the following commands.
 
 ```powershell
 if (-not (Test-Path (Join-Path $repo '.git'))) { throw 'Expected the extension Git checkout.' }
@@ -121,11 +121,11 @@ git -C $repo switch --detach FETCH_HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Could not restore the Stage 3 checkout.' }
 ```
 
-Refresh Spindle Extensions and select `stage-4-release-candidate` in the extension’s branch menu. The per-user summaries and Ignore settings live outside the Git checkout.
+Refresh Spindle Extensions and select `main` in the extension’s branch menu. The per-user summaries and Ignore settings live outside the Git checkout.
 
-### Release candidate acceptance on your installation
+### Live upgrade checks
 
-1. Upgrade from Stage 3 and check that your existing summaries, connection selection, and both chats’ Ignore settings survived.
+1. Upgrade from a preview and check that your existing summaries, connection selection, and both chats’ Ignore settings survived.
 2. In a Swap group, generate as a character you marked **Ignore**. Open that reply’s **Prompt Breakdown** and confirm the supporting block includes the other eligible characters. Regenerate, continue, and swipe that reply. Confirm the block stays tied to the character who spoke.
 3. Try Impersonate. Check the prompt and verify that the supporting block is empty.
 4. Keep your usual extensions enabled and run a normal turn and a swipe. Check the prompt breakdown and verify that the supporting block is present and your existing extension behavior still works.
@@ -146,7 +146,7 @@ To repeat the host integration checks, use a Lumiverse source checkout with its 
 bun --no-env-file run scripts/verify-lumiverse.mjs /path/to/Lumiverse
 ```
 
-Pass companion extension checkout paths after the Lumiverse path to include them in the run. Add `--git-upgrade` to test installing Stage 3 from GitHub and switching that checkout to the release candidate.
+Pass companion extension checkout paths after the Lumiverse path to include them in the run. Add `--git-upgrade` to test installing the release candidate from GitHub and switching that checkout to stable `main`.
 
 ## Privacy
 
