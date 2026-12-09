@@ -3,7 +3,7 @@
 A Spindle extension in development for [Lumiverse](https://github.com/prolix-oc/Lumiverse) that provides concise supporting-character context in group roleplay without merging every character's full card.
 
 **Author:** Thanatos  
-**Status:** Stage 2 manual summarization preview. Stage 1 passed the maintainer’s live Lumiverse checks. Stage 2 live verification is pending.
+**Status:** Stage 2 manual summarization complete. The maintainer reported that all Stage 1 and Stage 2 live acceptance checks passed in their Lumiverse installation.
 
 ## Why?
 
@@ -67,7 +67,7 @@ The following capabilities were checked with the standalone diagnostic and Stage
 | Persistent storage write/read round trip | Passed in automated testing and the Stage 1 live restart check |
 | Regeneration, continuation, and utility generation handling | Pending |
 | Sidebar integration and independent Ignore settings across chats | Passed Stage 1 live checks |
-| Manual LLM summarization and regeneration | Passed automated tests. Live provider verification pending. |
+| Manual LLM summarization and regeneration | Passed automated tests and live Lumiverse connection checks. |
 
 Runtime context paths verified by the diagnostic include:
 
@@ -88,7 +88,7 @@ The resolved macro environment is preferred over raw chat metadata for determini
 - [x] Build sidebar and manual summary management.
 - [x] Verify Stage 1 in a running Lumiverse installation.
 - [x] Implement manual LLM summarization and validation.
-- [ ] Verify Stage 2 with a live Lumiverse connection profile.
+- [x] Verify Stage 2 with a live Lumiverse connection profile.
 - [ ] Implement supporting context assembly and macro injection.
 - [ ] Verify persistence, isolation, regeneration, continuation, and utility-generation behavior.
 - [ ] Package and test the first installable release.
@@ -101,6 +101,8 @@ The resolved macro environment is preferred over raw chat metadata for determini
 4. Open a character from the group or library and click **Generate summary** or **Regenerate summary**. The saved summary remains editable in the same form.
 
 ### Live acceptance checks
+
+The maintainer confirmed that these checks passed on the Stage 2 build.
 
 1. Upgrade from Stage 1 and confirm that an existing manual summary and per-chat Ignore settings are still available.
 2. Save a connection profile and custom target in **Summarization settings**. Open the extension again and verify the settings persist.
