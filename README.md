@@ -1,9 +1,9 @@
 # Lumiverse Group Context Manager
 
-A Spindle extension in development for [Lumiverse](https://github.com/prolix-oc/Lumiverse) that provides concise supporting-character context in group roleplay without merging every character's full card.
+A Spindle extension for [Lumiverse](https://github.com/prolix-oc/Lumiverse) that adds concise supporting-character context to Swap-mode group chats.
 
 **Author:** Thanatos  
-**Status:** Stage 3 group context complete. The maintainer confirmed that Stages 1–3 passed their live acceptance checks in Lumiverse.
+**Status:** v0.1.0 release candidate. Stages 1–3 passed in the maintainer’s Lumiverse installation. Stage 4 integration checks passed on a disposable Lumiverse host with a simulated model provider.
 
 ## Why?
 
@@ -65,7 +65,7 @@ These results come from the standalone diagnostic, live acceptance checks, and l
 | Group member UUID retrieval | Verified |
 | User-scoped storage listing and read access | Verified |
 | Persistent storage write/read round trip | Passed in automated testing and the Stage 1 live restart check |
-| Regeneration, continuation, and utility generation handling | Pending |
+| Regeneration, continuation, swipe, and impersonation | Passed on the local Lumiverse host |
 | Sidebar integration and independent Ignore settings across chats | Passed Stage 1 live checks |
 | Manual LLM summarization and regeneration | Passed automated tests and live Lumiverse connection checks |
 | Stage 3 macro output and sidebar preview | Passed local tests and live Lumiverse checks |
@@ -92,14 +92,16 @@ The resolved macro environment is preferred over raw chat metadata for determini
 - [x] Verify Stage 2 with a live Lumiverse connection profile.
 - [x] Implement supporting context assembly and macro injection.
 - [x] Verify the Stage 3 macro and preview in a running Lumiverse installation.
-- [ ] Verify persistence, isolation, regeneration, continuation, and utility-generation behavior.
-- [ ] Package and test the first installable release.
+- [x] Verify persistence, isolation, regeneration, continuation, swipe, and impersonation on a local Lumiverse host.
+- [x] Package the first installable release candidate.
+- [ ] Confirm the release candidate on the maintainer’s installation and publish stable v0.1.0.
 
-## Stage 3 test installation
+## Installation
 
-1. In **Spindle Extensions**, switch the installed extension to the `stage-3-group-context` branch. For a fresh install, choose **Install from Source**, enter `https://github.com/smeikle82/lumiverse-group-contextManager`, and select that branch.
-2. In a **Swap** group with saved summaries, open **Group Context Manager → Supporting context preview**. Choose a speaker to see the included and excluded members, the formatted macro output, and its estimated token count.
-3. Add a **System** block after the native character definitions and before chat history in the preset you use for the group. Enable macro resolution and enter this as the block’s content:
+1. In **Spindle Extensions**, choose **Install from Source**, enter `https://github.com/smeikle82/lumiverse-group-contextManager`, and select the `stage-4-release-candidate` branch. If Stage 3 is already installed, use its branch menu to switch to the candidate.
+2. Enable the extension and confirm it has **Characters** and **Chats** permissions. Grant **Generation** to generate summaries with a saved Lumiverse connection. Manual summaries and the group context macro also work with Generation permission off.
+3. Open the **Group Context Manager** drawer. To generate summaries, select and save a connection under **Group Context Manager settings**. **Enable group context macro** defaults to on. With a **Swap** group open, choose a speaker in **Supporting context preview** to see the formatted text, token estimate, and reasons for exclusion.
+4. Add an enabled **System** block to the preset that group uses. Place it after the native character definitions and before chat history. Enable macro resolution and use the following block content.
 
    ```text
    {{groupContext}}
@@ -107,21 +109,34 @@ The resolved macro environment is preferred over raw chat metadata for determini
 
 The macro uses the actual focused character during prompt assembly. The sidebar preview uses the speaker you choose. The **Enable group context macro** setting controls injection for your account and defaults to enabled.
 
-### Live acceptance checks
+### Recover a checkout missing its manifest
 
-The maintainer confirmed that these checks passed on the Stage 3 build.
+If a failed branch switch leaves Spindle reporting that the manifest is missing, restore the extension's existing Git checkout before retrying the branch switch. For a fresh install, select the release candidate branch in the branch picker. The default GitHub branch currently contains project documentation. The extension’s per-user data is stored separately from its Git checkout.
 
-1. Pick a speaker in the sidebar preview. Check that it excludes that speaker and members ignored in this chat. A muted member with a saved summary should still appear if eligible.
-2. Open Lumiverse **Dry Run** and inspect the new System block. Verify that the output follows Dry Run’s focused character. Generate two turns with different group speakers and verify that each focused character’s summary is excluded from that turn’s supporting context.
-3. Ignore a supporting member and repeat Dry Run. Restore them and check that the next eligible prompt includes their summary again. Verify that another chat’s Ignore settings are independent.
-4. Repeat Dry Run in **Merge**, **Merge Ignore Muted**, and a solo chat. The macro should resolve to an empty string in each case. In a Swap group, turn off **Enable group context macro**, save, and confirm the macro is empty. Turn it back on for normal use.
-5. Check that a normal turn with the macro makes no extra LLM request and that the formatted supporting context appears in the prompt without being appended to a chat message.
+### Release candidate acceptance on your installation
 
-Preview estimates count the formatted macro output using Lumiverse’s main connection tokenizer when available.
+1. Upgrade from Stage 3 and check that your existing summaries, connection selection, and both chats’ Ignore settings survived.
+2. In a Swap group, generate as a character you marked **Ignore**. Open that reply’s **Prompt Breakdown** and confirm the supporting block includes the other eligible characters. Regenerate, continue, and swipe that reply. Confirm the block stays tied to the character who spoke.
+3. Try Impersonate. Check the prompt and verify that the supporting block is empty.
+4. Keep your usual extensions enabled and run a normal turn and a swipe. Check the prompt breakdown and verify that the supporting block is present and your existing extension behavior still works.
+
+### Integration results
+
+The candidate was installed through Spindle on Lumiverse 1.2.5. The integration check used synthetic cards, two accounts, isolated storage, and a simulated provider response. It covered the real Spindle process, restart, prompt assembly, committed generation, account and chat isolation, and group membership changes. Normal generation and swipe also passed with SimTracker, Action Resolver, Swipe Scrubber, and Lumi Send-Button running alongside it. The Send-Button backend logged Generation-permission notices during its own startup.
+
+On one local run with 24 synthetic cards and the o200k tokenizer, the prompt measured 192 tokens in Swap, 865 tokens in Swap with Group Context Manager, and 4,102 tokens in Merge. Across 20 warmed calls, the macro took about 1 ms median. The results depend on card content, summaries, tokenizer, and host. The drawer’s estimate counts the formatted macro output.
 
 ### Local development
 
-Run `npm ci`, `npm run typecheck`, and `npm test`. The tests load the built backend against a filesystem-backed stand-in for Spindle. They cover persistence, chat and account isolation, model response validation, concurrent edits, and macro and preview filtering. `npm run build` regenerates the installable bundles in `dist/`.
+Run `npm ci`, `npm run typecheck`, and `npm test`. `npm run build` regenerates the installable bundles in `dist/`.
+
+To repeat the host integration checks, use a Lumiverse source checkout with its dependencies installed. The host check was run against commit `d60addb`.
+
+```bash
+bun --no-env-file run scripts/verify-lumiverse.mjs /path/to/Lumiverse
+```
+
+Pass companion extension checkout paths after the Lumiverse path to include them in the run. Add `--git-upgrade` to test installing Stage 3 from GitHub and switching that checkout to the release candidate.
 
 ## Privacy
 

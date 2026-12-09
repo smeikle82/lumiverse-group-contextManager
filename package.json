@@ -1,6 +1,6 @@
 {
   "name": "lumiverse-group-context-manager",
-  "version": "0.1.0-stage.3",
+  "version": "0.1.0-rc.1",
   "private": true,
   "type": "module",
   "scripts": {
