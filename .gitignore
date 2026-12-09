@@ -1,0 +1,51 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.npmrc.local
+
+# Logs and diagnostics
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Build caches and test output
+.cache/
+.vite/
+.turbo/
+coverage/
+*.tsbuildinfo
+
+# Local runtime data and private test fixtures
+.local/
+.local-data/
+user-data/
+private-fixtures/
+diagnostics/
+chat-exports/
+character-exports/
+
+# Local packaging artifacts
+*.zip
+*.tgz
+
+# Editors and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*~
+
+# Keep manifest, lockfiles and installable extension bundles tracked.
+# Do not globally ignore dist/ or build/; Spindle may load these directly.
