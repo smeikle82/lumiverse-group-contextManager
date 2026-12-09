@@ -26,16 +26,54 @@ export interface ChatPreferences {
   ignoredCharacterIds: string[];
 }
 
+export interface SummarySettings {
+  schemaVersion: 1;
+  connectionId: string | null;
+  instructions: string;
+  targetTokens: number;
+}
+
+export interface SummaryConnection {
+  id: string;
+  name: string;
+  model: string;
+}
+
+export interface SettingsView {
+  settings: SummarySettings;
+  connections: SummaryConnection[];
+  connectionError: string | null;
+}
+
+export const minTargetTokens = 1;
+export const maxTargetTokens = 4000;
+export const maxInstructionsLength = 16000;
+export const generationTimeoutMs = 120_000;
+
+export function isSummarySettings(value: unknown): value is SummarySettings {
+  return isRecord(value) && value.schemaVersion === 1 &&
+    (value.connectionId === null || isEntityId(value.connectionId)) &&
+    typeof value.instructions === "string" && value.instructions.trim() !== "" &&
+    value.instructions.length <= maxInstructionsLength &&
+    typeof value.targetTokens === "number" && Number.isInteger(value.targetTokens) &&
+    value.targetTokens >= minTargetTokens && value.targetTokens <= maxTargetTokens;
+}
+
+export type SourceStatus = "current" | "stale" | "untracked" | "unavailable";
+
 export interface CharacterRow {
   id: string;
   name: string;
   summaryStatus: SummaryStatus;
   cardAvailable: boolean;
+  estimatedTokens: number | null;
+  sourceStatus: SourceStatus | null;
 }
 
 export interface CharacterDetail extends CharacterRow {
   summary: CharacterSummary | null;
   source: SummaryFields | null;
+  sourceHash: string | null;
 }
 
 export interface GroupMember extends CharacterRow {
@@ -49,12 +87,20 @@ export interface GroupView {
   members: GroupMember[];
 }
 
+export interface SummaryRevision {
+  characterId: string;
+  expectedUpdatedAt: string | null;
+}
+
 export interface Requests {
+  settings: { input: Record<never, never>; result: SettingsView };
+  "save-settings": { input: { settings: SummarySettings }; result: SummarySettings };
+  "generate-summary": { input: SummaryRevision; result: CharacterDetail };
   catalog: { input: Record<never, never>; result: CharacterRow[] };
   group: { input: { chatId: string }; result: GroupView | null };
   character: { input: { characterId: string }; result: CharacterDetail };
   "save-summary": {
-    input: { characterId: string; expectedUpdatedAt: string | null; summary: SummaryFields };
+    input: SummaryRevision & { summary: SummaryFields; expectedSourceHash?: string | null };
     result: CharacterDetail;
   };
   "delete-summary": {

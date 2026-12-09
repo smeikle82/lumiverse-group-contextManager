@@ -1,45 +1,23 @@
 // src/model.ts
 var summaryFields = ["description", "personality", "scenario"];
+var minTargetTokens = 1;
+var maxTargetTokens = 4e3;
+var maxInstructionsLength = 16e3;
+var generationTimeoutMs = 12e4;
+function isSummarySettings(value) {
+  return isRecord(value) && value.schemaVersion === 1 && (value.connectionId === null || isEntityId(value.connectionId)) && typeof value.instructions === "string" && value.instructions.trim() !== "" && value.instructions.length <= maxInstructionsLength && typeof value.targetTokens === "number" && Number.isInteger(value.targetTokens) && value.targetTokens >= minTargetTokens && value.targetTokens <= maxTargetTokens;
+}
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function isEntityId(value) {
+  return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value);
 }
 function hasSummaryText(value) {
   return summaryFields.some((field) => value[field].trim() !== "");
 }
 
-// src/frontend.ts
-var fieldLabels = {
-  description: "Description",
-  personality: "Personality",
-  scenario: "Scenario"
-};
-var styles = `
-  .gcm-foundation { padding: 12px; color: var(--lumiverse-text); min-width: 0; }
-  .gcm-foundation header, .gcm-actions, .gcm-row {
-    display: flex; align-items: center; justify-content: space-between;
-    flex-wrap: wrap; gap: 6px 10px;
-  }
-  .gcm-foundation section { margin: 0 0 16px; }
-  .gcm-foundation h3 { margin: 0; font-size: 1em; }
-  .gcm-foundation p { margin: 6px 0; }
-  .gcm-foundation button, .gcm-foundation input, .gcm-foundation textarea {
-    border: 1px solid var(--lumiverse-border, #777);
-    background: var(--lumiverse-fill-subtle, transparent);
-    color: inherit; border-radius: var(--lumiverse-radius, 6px);
-    font: inherit; padding: 5px 8px;
-  }
-  .gcm-foundation button { cursor: pointer; }
-  .gcm-foundation button:disabled { cursor: default; opacity: .55; }
-  .gcm-foundation input, .gcm-foundation textarea { box-sizing: border-box; width: 100%; }
-  .gcm-foundation textarea { display: block; min-height: 66px; resize: vertical; margin: 4px 0 8px; }
-  .gcm-foundation ul { padding: 0; margin: 6px 0; list-style: none; }
-  .gcm-row { border-top: 1px solid var(--lumiverse-border, #777); padding: 8px 0; }
-  .gcm-row > div:first-child { flex: 1 1 105px; min-width: 0; overflow-wrap: anywhere; }
-  .gcm-foundation small { display: block; color: var(--lumiverse-text-muted); }
-  .gcm-foundation details { margin: 8px 0; overflow-wrap: anywhere; }
-  .gcm-foundation details p { white-space: pre-wrap; }
-  .gcm-foundation [role="status"]:empty { display: none; }
-`;
+// src/ui.ts
 function element(tag, content = "") {
   const node = document.createElement(tag);
   node.textContent = content;
@@ -59,6 +37,157 @@ function statusNode() {
 function message(error) {
   return error instanceof Error ? error.message : "The request failed. Try again.";
 }
+
+// src/settings-ui.ts
+function createSummarySettings(request) {
+  const section = element("details");
+  section.className = "gcm-settings";
+  const heading = element("summary", "Summarization settings");
+  const form = element("form");
+  const state = statusNode();
+  const connection = element("select");
+  const instructions = element("textarea");
+  instructions.required = true;
+  instructions.maxLength = maxInstructionsLength;
+  const target = element("input");
+  target.type = "number";
+  target.min = String(minTargetTokens);
+  target.max = String(maxTargetTokens);
+  target.step = "1";
+  target.required = true;
+  const connectionLabel = element("label", "Lumiverse connection");
+  connectionLabel.append(connection);
+  const instructionsLabel = element("label", "Summarization instructions");
+  instructionsLabel.append(instructions);
+  const targetLabel = element("label", "Target tokens");
+  targetLabel.append(target);
+  const actions = element("div");
+  actions.className = "gcm-actions";
+  const save = element("button", "Save settings");
+  save.type = "submit";
+  const refresh = button("Refresh profiles", () => void load());
+  actions.append(save, refresh);
+  form.append(connectionLabel, instructionsLabel, targetLabel, actions);
+  section.append(heading, form, state);
+  let loaded = false;
+  let dirty = false;
+  let busy = false;
+  const controls = [connection, instructions, target, save];
+  for (const control of controls) control.disabled = true;
+  function setBusy(value) {
+    busy = value;
+    for (const control of controls) control.disabled = value || !loaded;
+    refresh.disabled = value;
+  }
+  function updateProfiles(view, selected) {
+    const empty = element("option", "Select a connection");
+    empty.value = "";
+    connection.replaceChildren(empty);
+    for (const profile of view.connections) {
+      const option = element("option", profile.model ? `${profile.name} \xB7 ${profile.model}` : profile.name);
+      option.value = profile.id;
+      connection.append(option);
+    }
+    const unavailable = selected && !view.connections.some((profile) => profile.id === selected);
+    if (unavailable) {
+      const option = element("option", "Saved connection unavailable");
+      option.value = selected;
+      connection.append(option);
+    }
+    connection.value = selected;
+    if (view.connectionError) state.textContent = view.connectionError;
+    else if (unavailable) state.textContent = "Select another connection to generate summaries.";
+    else if (!view.connections.length) state.textContent = "Add a connection profile in Lumiverse to enable generation.";
+    else state.textContent = "";
+  }
+  async function load() {
+    if (busy) return;
+    setBusy(true);
+    state.textContent = "Loading summarization settings\u2026";
+    try {
+      const view = await request("settings", {});
+      updateProfiles(view, dirty ? connection.value : view.settings.connectionId ?? "");
+      if (!dirty) {
+        instructions.value = view.settings.instructions;
+        target.value = String(view.settings.targetTokens);
+      }
+      loaded = true;
+    } catch (error) {
+      state.textContent = message(error);
+    } finally {
+      setBusy(false);
+    }
+  }
+  section.addEventListener("toggle", () => {
+    if (section.open && !loaded) void load();
+  });
+  form.addEventListener("input", () => {
+    dirty = true;
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (busy || !loaded) return;
+    const settings = {
+      schemaVersion: 1,
+      connectionId: connection.value || null,
+      instructions: instructions.value.trim(),
+      targetTokens: target.valueAsNumber
+    };
+    if (!isSummarySettings(settings)) {
+      state.textContent = "Enter summarization instructions and a valid target length.";
+      return;
+    }
+    setBusy(true);
+    state.textContent = "Saving summarization settings\u2026";
+    try {
+      const saved = await request("save-settings", { settings });
+      instructions.value = saved.instructions;
+      dirty = false;
+      state.textContent = "Summarization settings saved.";
+    } catch (error) {
+      state.textContent = message(error);
+    } finally {
+      setBusy(false);
+    }
+  });
+  return section;
+}
+
+// src/frontend.ts
+var fieldLabels = {
+  description: "Description",
+  personality: "Personality",
+  scenario: "Scenario"
+};
+var styles = `
+  .gcm-foundation { padding: 12px; color: var(--lumiverse-text); min-width: 0; }
+  .gcm-foundation header, .gcm-actions, .gcm-row {
+    display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: 6px 10px;
+  }
+  .gcm-foundation section { margin: 0 0 16px; }
+  .gcm-foundation h3 { margin: 0; font-size: 1em; }
+  .gcm-foundation p { margin: 6px 0; }
+  .gcm-foundation button, .gcm-foundation input, .gcm-foundation textarea, .gcm-foundation select {
+    border: 1px solid var(--lumiverse-border, #777);
+    background: var(--lumiverse-fill-subtle, transparent);
+    color: inherit; border-radius: var(--lumiverse-radius, 6px);
+    font: inherit; padding: 5px 8px;
+  }
+  .gcm-foundation button { cursor: pointer; }
+  .gcm-foundation button:disabled { cursor: default; opacity: .55; }
+  .gcm-foundation input, .gcm-foundation textarea, .gcm-foundation select { box-sizing: border-box; width: 100%; }
+  .gcm-settings label, .gcm-settings select, .gcm-settings input { display: block; margin: 4px 0; }
+  .gcm-settings summary { cursor: pointer; }
+  .gcm-foundation textarea { display: block; min-height: 66px; resize: vertical; margin: 4px 0 8px; }
+  .gcm-foundation ul { padding: 0; margin: 6px 0; list-style: none; }
+  .gcm-row { border-top: 1px solid var(--lumiverse-border, #777); padding: 8px 0; }
+  .gcm-row > div:first-child { flex: 1 1 105px; min-width: 0; overflow-wrap: anywhere; }
+  .gcm-foundation small { display: block; color: var(--lumiverse-text-muted); }
+  .gcm-foundation details { margin: 8px 0; overflow-wrap: anywhere; }
+  .gcm-foundation details p { white-space: pre-wrap; }
+  .gcm-foundation [role="status"]:empty { display: none; }
+`;
 function connect(ctx) {
   const pending = /* @__PURE__ */ new Map();
   const unsubscribe = ctx.onBackendMessage((payload) => {
@@ -75,7 +204,7 @@ function connect(ctx) {
         const requestId = Array.from(random, (word) => word.toString(16).padStart(8, "0")).join("");
         const timer = setTimeout(() => {
           pending.get(requestId)?.reject(new Error("Lumiverse did not respond. Refresh and check whether the change was saved."));
-        }, 15e3);
+        }, action === "generate-summary" ? generationTimeoutMs + 3e4 : 15e3);
         const finish = () => {
           clearTimeout(timer);
           pending.delete(requestId);
@@ -113,6 +242,7 @@ function setup(ctx) {
   });
   const removeStyle = ctx.dom.addStyle(styles);
   const backend = connect(ctx);
+  const settings = createSummarySettings(backend.request);
   const root = element("div");
   root.className = "gcm-foundation";
   tab.root.append(root);
@@ -136,7 +266,7 @@ function setup(ctx) {
   const libraryStatus = statusNode();
   const libraryList = element("ul");
   library.append(element("h3", "Character library"), search, libraryStatus, libraryList);
-  root.append(groupSection, editor, library);
+  root.append(settings, groupSection, editor, library);
   let cards = [];
   let activeGroupChat = null;
   let groupRequest = 0;
@@ -159,6 +289,8 @@ function setup(ctx) {
       }
       const summaryStatus = { missing: "No summary", saved: "Summary saved", invalid: "Summary unreadable" };
       const labels = [summaryStatus[row.summaryStatus]];
+      if (row.estimatedTokens !== null) labels.push(`~${row.estimatedTokens} tokens`);
+      if (row.sourceStatus === "stale") labels.push("Potentially outdated");
       const controls = element("div");
       controls.className = "gcm-actions";
       if (row.cardAvailable || row.summaryStatus !== "missing") {
@@ -284,6 +416,12 @@ function setup(ctx) {
       return;
     }
     if (!detail.cardAvailable && !detail.summary) return;
+    const summaryInfo = [];
+    if (detail.estimatedTokens !== null) summaryInfo.push(`Saved summary \xB7 about ${detail.estimatedTokens} tokens`);
+    if (detail.sourceStatus === "stale") summaryInfo.push("Potentially outdated. The card\u2019s source fields changed.");
+    if (detail.sourceStatus === "untracked") summaryInfo.push("Source version untracked. Review the card and save to track it.");
+    if (detail.sourceStatus === "unavailable") summaryInfo.push("The original character card is unavailable.");
+    if (summaryInfo.length) editor.append(element("p", summaryInfo.join(" ")));
     if (detail.source) {
       const source = element("details");
       source.append(element("summary", "Card source fields"));
@@ -309,6 +447,18 @@ function setup(ctx) {
     form.append(actions);
     editor.append(form);
     const expectedUpdatedAt = detail.summary?.metadata.updatedAt ?? null;
+    function draft() {
+      return { description: inputs[0].value, personality: inputs[1].value, scenario: inputs[2].value };
+    }
+    if (detail.source && hasSummaryText(detail.source)) {
+      const generate = button(expectedUpdatedAt ? "Regenerate summary" : "Generate summary", () => {
+        const fields = draft();
+        const changed = summaryFields.some((field) => fields[field] !== (detail.summary?.summary[field] ?? ""));
+        if (changed && !window.confirm("Replace your unsaved edits if generation succeeds?")) return;
+        void submit("generate-summary", { characterId: detail.id, expectedUpdatedAt });
+      });
+      actions.append(generate);
+    }
     if (expectedUpdatedAt) {
       const confirm = button("Confirm delete", () => void submit("delete-summary", {
         characterId: detail.id,
@@ -324,33 +474,42 @@ function setup(ctx) {
     }
     form.addEventListener("submit", (event) => {
       event.preventDefault();
-      const summary = {
-        description: inputs[0].value,
-        personality: inputs[1].value,
-        scenario: inputs[2].value
-      };
+      const summary = draft();
       if (!hasSummaryText(summary)) {
         state.textContent = "Enter text in at least one summary field.";
         return;
       }
-      void submit("save-summary", { characterId: detail.id, expectedUpdatedAt, summary });
+      void submit("save-summary", {
+        characterId: detail.id,
+        expectedUpdatedAt,
+        expectedSourceHash: detail.sourceHash,
+        summary
+      });
     });
     async function submit(action, input) {
       if (editing) return;
       editing = true;
       const controls = [close, ...form.querySelectorAll("textarea, button")];
       for (const control of controls) control.disabled = true;
-      state.textContent = action === "save-summary" ? "Saving summary\u2026" : "Deleting summary\u2026";
+      const messages = {
+        "save-summary": ["Saving summary\u2026", "Summary saved."],
+        "delete-summary": ["Deleting summary\u2026", "Summary deleted."],
+        "generate-summary": ["Generating summary\u2026", "Generated summary saved."]
+      };
+      const [progress, finished] = messages[action];
+      state.textContent = progress;
+      form.setAttribute("aria-busy", "true");
       try {
         const result = await backend.request(action, input);
         if (disposed) return;
-        renderEditor(result, action === "save-summary" ? "Summary saved." : "Summary deleted.");
+        renderEditor(result, finished);
         void loadCatalog();
         void loadGroup();
       } catch (error) {
         state.textContent = message(error);
       } finally {
         editing = false;
+        form.removeAttribute("aria-busy");
         for (const control of controls) control.disabled = false;
       }
     }

@@ -4,9 +4,11 @@ import {
   isEntityId,
   isRecord,
   isSummaryFields,
+  isSummarySettings,
   type CharacterSummary,
   type ChatPreferences,
   type StoredSummary,
+  type SummarySettings,
 } from "./model";
 
 function isTimestamp(value: unknown): value is string {
@@ -30,6 +32,22 @@ export class UserStore {
     private readonly storage: SpindleAPI["userStorage"],
     private readonly userId: string,
   ) {}
+
+  async readSettings(fallback: SummarySettings): Promise<SummarySettings> {
+    const raw = await this.read("config.json");
+    if (raw === null) return fallback;
+    try {
+      const value: unknown = JSON.parse(raw);
+      if (isSummarySettings(value)) return value;
+    } catch {
+      // Preserve unreadable settings until the file is repaired.
+    }
+    throw new Error("UNREADABLE_SETTINGS");
+  }
+
+  async writeSettings(settings: SummarySettings): Promise<void> {
+    await this.replace("config.json", settings);
+  }
 
   async summaryIds(): Promise<string[]> {
     const files = await this.storage.list("characters", this.userId);
@@ -87,7 +105,7 @@ export class UserStore {
     }
   }
 
-  private async replace(path: string, value: CharacterSummary | ChatPreferences): Promise<void> {
+  private async replace(path: string, value: CharacterSummary | ChatPreferences | SummarySettings): Promise<void> {
     // The Spindle host implements move with a filesystem rename. Stage the
     // write next to its destination so a failed write leaves the old data intact.
     const staged = `${path}.pending`;

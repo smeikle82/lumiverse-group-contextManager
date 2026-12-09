@@ -3,7 +3,7 @@
 A Spindle extension in development for [Lumiverse](https://github.com/prolix-oc/Lumiverse) that provides concise supporting-character context in group roleplay without merging every character's full card.
 
 **Author:** Thanatos  
-**Status:** Stage 1 foundation complete. The maintainer reported that all live acceptance checks passed in their Lumiverse installation.
+**Status:** Stage 2 manual summarization preview. Stage 1 passed the maintainer’s live Lumiverse checks. Stage 2 live verification is pending.
 
 ## Why?
 
@@ -11,7 +11,7 @@ Native Swap mode provides the full card of the character responding, but other g
 
 Group Context Manager aims to combine the benefits of both: the focused character's full native card and individually labeled, compact summaries of other group members.
 
-## Planned features
+## Features and roadmap
 
 - Manually generate or regenerate summaries of a character's Description, Personality, and Scenario using a selected LLM connection.
 - View and edit saved summaries without modifying character cards.
@@ -67,7 +67,7 @@ The following capabilities were checked with the standalone diagnostic and Stage
 | Persistent storage write/read round trip | Passed in automated testing and the Stage 1 live restart check |
 | Regeneration, continuation, and utility generation handling | Pending |
 | Sidebar integration and independent Ignore settings across chats | Passed Stage 1 live checks |
-| Manual LLM summary generation | Pending |
+| Manual LLM summarization and regeneration | Passed automated tests. Live provider verification pending. |
 
 Runtime context paths verified by the diagnostic include:
 
@@ -87,36 +87,36 @@ The resolved macro environment is preferred over raw chat metadata for determini
 - [x] Implement persistent summary storage and per-chat preferences.
 - [x] Build sidebar and manual summary management.
 - [x] Verify Stage 1 in a running Lumiverse installation.
-- [ ] Implement manual LLM summarization and validation.
+- [x] Implement manual LLM summarization and validation.
+- [ ] Verify Stage 2 with a live Lumiverse connection profile.
 - [ ] Implement supporting context assembly and macro injection.
 - [ ] Verify persistence, isolation, regeneration, continuation, and utility-generation behavior.
 - [ ] Package and test the first installable release.
 
-## Stage 1 test installation
+## Stage 2 test installation
 
-1. In Lumiverse, open **Spindle Extensions** as the operator and choose **Install from Source**.
-2. Enter `https://github.com/smeikle82/lumiverse-group-contextManager` and select the `stage-1-foundation` branch.
-3. Enable the extension and grant **Characters** and **Chats**. Open **Group Context Manager** from the sidebar or command palette.
-
-The **Character library** works from the home screen and from any chat. Choose **Add summary** and enter text in one or more fields. **Card source fields** shows the saved Description, Personality, and Scenario for reference. The three summary fields can be edited independently. In a group chat, **Ignore** and **Restore** apply to that chat.
+1. If Stage 1 is already installed, switch the extension’s branch to `stage-2-manual-summarization` in **Spindle Extensions**. For a fresh installation, choose **Install from Source**, enter `https://github.com/smeikle82/lumiverse-group-contextManager`, and select that branch.
+2. Grant **Generation** alongside **Characters** and **Chats**.
+3. Open **Group Context Manager**, expand **Summarization settings**, select a saved Lumiverse connection profile, and save. You can edit the instructions and target length. The default target is approximately 400 tokens across the three fields.
+4. Open a character from the group or library and click **Generate summary** or **Regenerate summary**. The saved summary remains editable in the same form.
 
 ### Live acceptance checks
 
-1. From the library, create a summary, reopen it, and edit one field. Verify that the native character card still has its original content.
-2. Open a group with at least one muted member. Check that all members appear. Ignore one member and verify that their native mute status stays the same.
-3. Open a second group chat containing the same card. Verify that the same summary is available and that the two chats have independent Ignore settings.
-4. Restart the Lumiverse server and open both chats again. Verify that the summary and each chat’s Ignore settings survive the restart. Restore the ignored member, then delete the summary and verify both changes after another reload.
-5. If a second Lumiverse account is available, verify that its character library and group preferences are independent.
+1. Upgrade from Stage 1 and confirm that an existing manual summary and per-chat Ignore settings are still available.
+2. Save a connection profile and custom target in **Summarization settings**. Open the extension again and verify the settings persist.
+3. Generate a summary for a card and check that Description, Personality, and Scenario are editable and that the result shows an estimated token count. Check that the chat has no appended messages and Council has no new deliberation.
+4. Edit one of the card’s three source fields. Reopen or refresh the drawer and verify the summary is marked **Potentially outdated**. The saved text should stay the same until you edit or regenerate it. Click **Regenerate summary** and check the updated text and cleared status.
+5. Check that a normal roleplay turn makes no summarization request. If you use Lumiverse’s Request History, the extension request is a separate quiet generation.
 
-The maintainer confirmed that the Stage 1 live checks passed. Manual LLM summarization is the next development stage.
+Token estimates count the saved summary text using Lumiverse’s main connection tokenizer when available. Earlier summaries have no recorded source version until reviewed and saved or regenerated. Their text is available immediately after the upgrade.
 
 ### Local development
 
-Run `npm ci`, `npm run typecheck`, and `npm test`. The tests load the built backend against a filesystem-backed stand-in for Spindle and cover read/write persistence, a simulated restart, chat and account isolation, and failed writes. `npm run build` regenerates the installable bundles in `dist/`.
+Run `npm ci`, `npm run typecheck`, and `npm test`. The tests load the built backend against a filesystem-backed stand-in for Spindle. They cover persistence, chat and account isolation, valid and invalid model responses, source changes, and concurrent edits. `npm run build` regenerates the installable bundles in `dist/`.
 
 ## Privacy
 
-The Stage 1 preview stores summaries and preferences in Lumiverse’s user-scoped extension storage. Later stages will send selected character fields to the configured provider during manual summarization and attach eligible summaries to roleplay prompts. Diagnostic logs, exported chats, character data, credentials, and user identifiers should not be committed to this repository.
+Group Context Manager stores settings, summaries, and Ignore preferences in Lumiverse’s user-scoped extension storage. A manual summarization request sends the card’s saved Description, Personality, and Scenario and the summarization instructions to the selected connection. Diagnostic logs, exported chats, character data, credentials, and user identifiers should not be committed to this repository.
 
 ## Disclaimer
 

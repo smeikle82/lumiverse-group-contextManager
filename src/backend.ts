@@ -4,22 +4,34 @@ import {
   isEntityId,
   isRecord,
   isSummaryFields,
+  isSummarySettings,
   summaryFields,
   type CharacterDetail,
   type CharacterRow,
   type CharacterSummary,
   type GroupView,
+  type SettingsView,
   type Requests,
   type StoredSummary,
+  type SummaryRevision,
   type SummaryFields,
 } from "./model";
 import { UserStore } from "./storage";
+import {
+  RequestError,
+  approximateTokens,
+  cardSource,
+  defaultSummarySettings,
+  estimateTokens,
+  fingerprint,
+  requestSummary,
+  trimSummary,
+} from "./summarization";
 
 declare const spindle: SpindleAPI;
 
-class RequestError extends Error {}
-
 const writes = new Map<string, Promise<unknown>>();
+const runningGenerations = new Map<string, { superseded: boolean }>();
 
 async function serializeWrite<T>(key: string, work: () => Promise<T>): Promise<T> {
   const current = (writes.get(key) ?? Promise.resolve()).catch(() => {}).then(work);
@@ -42,25 +54,47 @@ function groupIds(chat: ChatDTO | null): string[] | null {
   return Array.isArray(ids) ? [...new Set(ids.filter(isEntityId))] : [];
 }
 
-function rowFor(id: string, card: CharacterDTO | null, stored: StoredSummary): CharacterRow {
+function rowFor(
+  id: string,
+  card: CharacterDTO | null,
+  stored: StoredSummary,
+  sourceHash: string | null,
+): CharacterRow {
+  const savedHash = stored.value?.metadata.sourceHash;
+  let sourceStatus: CharacterRow["sourceStatus"] = null;
+  if (stored.value) {
+    if (!card) sourceStatus = "unavailable";
+    else if (!savedHash) sourceStatus = "untracked";
+    else sourceStatus = savedHash === sourceHash ? "current" : "stale";
+  }
   return {
     id,
     name: card?.name || stored.value?.characterName || "Unavailable character",
     summaryStatus: stored.status,
     cardAvailable: card !== null,
+    estimatedTokens: stored.value ? (stored.value.metadata.estimatedTokens ?? approximateTokens(stored.value.summary)) : null,
+    sourceStatus,
   };
 }
 
-function detailFor(id: string, card: CharacterDTO | null, stored: StoredSummary): CharacterDetail {
-  return {
-    ...rowFor(id, card, stored),
-    summary: stored.value,
-    source: card ? {
-      description: card.description,
-      personality: card.personality,
-      scenario: card.scenario,
-    } : null,
-  };
+async function listedRow(id: string, card: CharacterDTO | null, stored: StoredSummary): Promise<CharacterRow> {
+  const sourceHash = card && stored.value?.metadata.sourceHash ? await fingerprint(cardSource(card)) : null;
+  return rowFor(id, card, stored, sourceHash);
+}
+
+async function detailFor(
+  userId: string,
+  id: string,
+  card: CharacterDTO | null,
+  stored: StoredSummary,
+): Promise<CharacterDetail> {
+  const source = card ? cardSource(card) : null;
+  const sourceHash = source ? await fingerprint(source) : null;
+  const row = rowFor(id, card, stored, sourceHash);
+  const estimatedTokens = stored.value?.metadata.estimatedTokens ?? (stored.value
+    ? await estimateTokens(spindle, userId, stored.value.summary)
+    : null);
+  return { ...row, estimatedTokens, summary: stored.value, source, sourceHash };
 }
 
 async function catalog(userId: string, store: UserStore): Promise<CharacterRow[]> {
@@ -82,11 +116,12 @@ async function catalog(userId: string, store: UserStore): Promise<CharacterRow[]
       stored.set(id, await store.readSummary(id));
     }));
   }
-  return [...new Set([...cards.keys(), ...storedIds])].map(id => rowFor(
+  const rows = await Promise.all([...new Set([...cards.keys(), ...storedIds])].map(id => listedRow(
     id,
     cards.get(id) ?? null,
     stored.get(id) ?? { status: "missing", value: null },
-  )).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  )));
+  return rows.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
 async function group(userId: string, store: UserStore, chatId: string): Promise<GroupView | null> {
@@ -104,7 +139,7 @@ async function group(userId: string, store: UserStore, chatId: string): Promise<
       spindle.characters.get(id, userId),
       store.readSummary(id),
     ]);
-    return { ...rowFor(id, card, summary), muted: muted.has(id), ignored: ignored.has(id) };
+    return { ...await listedRow(id, card, summary), muted: muted.has(id), ignored: ignored.has(id) };
   }));
   return { chatId, name: chat.name, members };
 }
@@ -114,49 +149,130 @@ function checkSummaryRevision(stored: StoredSummary, expectedUpdatedAt: string |
     throw new RequestError("The saved summary is unreadable. Its file was preserved.");
   }
   if ((stored.value?.metadata.updatedAt ?? null) !== expectedUpdatedAt) {
-    throw new RequestError("This summary changed in another view. Reopen it before saving or deleting.");
+    throw new RequestError("This summary changed in another view. Reopen it before making changes.");
   }
+}
+
+function buildSummary(
+  id: string,
+  characterName: string,
+  summary: SummaryFields,
+  previous: CharacterSummary | null,
+  details: { sourceHash: string | null; estimatedTokens: number; generated: boolean },
+): CharacterSummary {
+  const prior = previous?.metadata;
+  const now = new Date(Math.max(Date.now(), prior ? Date.parse(prior.updatedAt) + 1 : 0)).toISOString();
+  return {
+    schemaVersion: 1,
+    characterId: id,
+    characterName,
+    summary,
+    metadata: {
+      generatedAt: details.generated ? now : prior?.generatedAt ?? null,
+      updatedAt: now,
+      sourceHash: details.sourceHash,
+      estimatedTokens: details.estimatedTokens,
+    },
+  };
+}
+
+function supersedeGeneration(key: string): void {
+  const pending = runningGenerations.get(key);
+  if (pending) pending.superseded = true;
 }
 
 async function saveSummary(
   userId: string,
   store: UserStore,
-  id: string,
-  fields: SummaryFields,
-  expectedUpdatedAt: string | null,
+  { characterId: id, summary: fields, expectedUpdatedAt, expectedSourceHash }: Requests["save-summary"]["input"],
 ): Promise<CharacterDetail> {
-  const summary = {
-    description: fields.description.trim(),
-    personality: fields.personality.trim(),
-    scenario: fields.scenario.trim(),
-  };
-  return serializeWrite(`${userId}/characters/${id}`, async () => {
+  const summary = trimSummary(fields);
+  const key = `${userId}/characters/${id}`;
+  return serializeWrite(key, async () => {
     const [card, stored] = await Promise.all([spindle.characters.get(id, userId), store.readSummary(id)]);
     checkSummaryRevision(stored, expectedUpdatedAt);
-    if (!card && !stored.value) throw new RequestError("This character card is unavailable.");
-    const characterName = card?.name || stored.value?.characterName || "Unavailable character";
     const existing = stored.value;
-    if (existing?.characterName === characterName &&
-        summaryFields.every(field => existing.summary[field] === summary[field])) {
-      return detailFor(id, card, stored);
+    if (!card && !existing) throw new RequestError("This character card is unavailable.");
+    const source = card ? cardSource(card) : null;
+    const sourceHash = source ? await fingerprint(source) : null;
+    if (expectedSourceHash !== undefined && expectedSourceHash !== sourceHash) {
+      throw new RequestError("The card’s source fields changed. Reopen the summary to review them before saving.");
     }
-    const previous = stored.value?.metadata;
-    const updatedAt = new Date(Math.max(Date.now(), previous ? Date.parse(previous.updatedAt) + 1 : 0));
-    const value: CharacterSummary = {
-      schemaVersion: 1,
-      characterId: id,
-      characterName,
-      summary,
-      metadata: {
-        generatedAt: previous?.generatedAt ?? null,
-        updatedAt: updatedAt.toISOString(),
-        sourceHash: previous?.sourceHash ?? null,
-        estimatedTokens: null,
-      },
-    };
+    const savedHash = sourceHash ?? existing?.metadata.sourceHash ?? null;
+    const characterName = card?.name || existing?.characterName || "Unavailable character";
+    const sameText = existing && summaryFields.every(field => existing.summary[field] === summary[field]);
+    if (sameText && existing.characterName === characterName && existing.metadata.sourceHash === savedHash &&
+        existing.metadata.estimatedTokens !== null) {
+      return detailFor(userId, id, card, stored);
+    }
+    const estimatedTokens = sameText && existing.metadata.estimatedTokens !== null
+      ? existing.metadata.estimatedTokens
+      : await estimateTokens(spindle, userId, summary);
+    const value = buildSummary(id, characterName, summary, existing, {
+      sourceHash: savedHash, estimatedTokens, generated: false,
+    });
     await store.writeSummary(value);
-    return detailFor(id, card, { status: "saved", value });
+    supersedeGeneration(key);
+    return detailFor(userId, id, card, { status: "saved", value });
   });
+}
+
+async function settingsView(userId: string, store: UserStore): Promise<SettingsView> {
+  const settings = await store.readSettings(defaultSummarySettings);
+  try {
+    const connections = (await spindle.connections.list(userId))
+      .map(({ id, name, model }) => ({ id, name, model }));
+    return { settings, connections, connectionError: null };
+  } catch (error) {
+    return { settings, connections: [], connectionError: errorMessage(error, "Connection profiles could not be loaded. Try again.") };
+  }
+}
+
+async function generateSummary(
+  userId: string,
+  store: UserStore,
+  { characterId: id, expectedUpdatedAt }: SummaryRevision,
+): Promise<CharacterDetail> {
+  const key = `${userId}/characters/${id}`;
+  if (runningGenerations.has(key)) throw new RequestError("A summary is already being generated for this character.");
+  const pending = { superseded: false };
+  runningGenerations.set(key, pending);
+  try {
+    const [card, stored, settings] = await Promise.all([
+      spindle.characters.get(id, userId),
+      store.readSummary(id),
+      store.readSettings(defaultSummarySettings),
+    ]);
+    checkSummaryRevision(stored, expectedUpdatedAt);
+    if (!card) throw new RequestError("This character card is unavailable.");
+    const source = cardSource(card);
+    if (!hasSummaryText(source)) throw new RequestError("Add text to the card’s Description, Personality, or Scenario before generating a summary.");
+    if (!settings.connectionId) throw new RequestError("Select and save a Lumiverse connection in Summarization settings.");
+    const connection = await spindle.connections.get(settings.connectionId, userId);
+    if (!connection) throw new RequestError("The saved connection is unavailable. Select another profile in Summarization settings.");
+    const sourceHash = await fingerprint(source);
+    const summary = await requestSummary(spindle, userId, connection.id, settings, source);
+    const estimatedTokens = await estimateTokens(spindle, userId, summary);
+
+    return await serializeWrite(key, async () => {
+      const [latestCard, latestSummary] = await Promise.all([
+        spindle.characters.get(id, userId),
+        store.readSummary(id),
+      ]);
+      checkSummaryRevision(latestSummary, expectedUpdatedAt);
+      if (pending.superseded) throw new RequestError("The summary was changed while generation ran. The generated result was discarded.");
+      if (!latestCard || await fingerprint(cardSource(latestCard)) !== sourceHash) {
+        throw new RequestError("The card’s source fields changed during generation. Generate again to use the current card.");
+      }
+      const value = buildSummary(id, latestCard.name, summary, latestSummary.value, {
+        sourceHash, estimatedTokens, generated: true,
+      });
+      await store.writeSummary(value);
+      return detailFor(userId, id, latestCard, { status: "saved", value });
+    });
+  } finally {
+    runningGenerations.delete(key);
+  }
 }
 
 async function deleteSummary(
@@ -165,12 +281,14 @@ async function deleteSummary(
   id: string,
   expectedUpdatedAt: string,
 ): Promise<CharacterDetail> {
-  return serializeWrite(`${userId}/characters/${id}`, async () => {
+  const key = `${userId}/characters/${id}`;
+  return serializeWrite(key, async () => {
     const [card, stored] = await Promise.all([spindle.characters.get(id, userId), store.readSummary(id)]);
-    if (stored.status === "missing") return detailFor(id, card, stored);
+    if (stored.status === "missing") return detailFor(userId, id, card, stored);
     checkSummaryRevision(stored, expectedUpdatedAt);
     await store.deleteSummary(id);
-    return detailFor(id, card, { status: "missing", value: null });
+    supersedeGeneration(key);
+    return detailFor(userId, id, card, { status: "missing", value: null });
   });
 }
 
@@ -198,6 +316,26 @@ async function setIgnored(
 async function handleRequest(payload: Record<string, unknown>, userId: string) {
   const store = new UserStore(spindle.userStorage, userId);
   switch (payload.action) {
+    case "settings":
+      return settingsView(userId, store);
+    case "save-settings": {
+      if (!isSummarySettings(payload.settings)) throw new RequestError("Enter summarization instructions and a valid target length.");
+      const { connectionId, instructions, targetTokens } = payload.settings;
+      const settings = { schemaVersion: 1 as const, connectionId, instructions: instructions.trim(), targetTokens };
+      return serializeWrite(`${userId}/config`, async () => {
+        const current = await store.readSettings(defaultSummarySettings);
+        if (connectionId && !await spindle.connections.get(connectionId, userId)) {
+          throw new RequestError("This connection profile is unavailable. Refresh and select another profile.");
+        }
+        if (current.connectionId !== connectionId || current.instructions !== settings.instructions ||
+            current.targetTokens !== targetTokens) {
+          await store.writeSettings(settings);
+        }
+        return settings;
+      });
+    }
+    case "generate-summary":
+      return generateSummary(userId, store, summaryRevision(payload));
     case "catalog":
       return catalog(userId, store);
     case "group":
@@ -206,14 +344,19 @@ async function handleRequest(payload: Record<string, unknown>, userId: string) {
       const id = idFrom(payload.characterId);
       const [card, summary] = await Promise.all([spindle.characters.get(id, userId), store.readSummary(id)]);
       if (!card && summary.status === "missing") throw new RequestError("This character card is unavailable.");
-      return detailFor(id, card, summary);
+      return detailFor(userId, id, card, summary);
     }
     case "save-summary":
-      if (!isSummaryFields(payload.summary) || !hasSummaryText(payload.summary) ||
-          !(payload.expectedUpdatedAt === null || typeof payload.expectedUpdatedAt === "string")) {
+      if (!isSummaryFields(payload.summary) || !hasSummaryText(payload.summary)) {
         throw new RequestError("Enter text in at least one summary field.");
       }
-      return saveSummary(userId, store, idFrom(payload.characterId), payload.summary, payload.expectedUpdatedAt);
+      if (!(payload.expectedSourceHash === undefined || payload.expectedSourceHash === null ||
+            typeof payload.expectedSourceHash === "string")) {
+        throw new RequestError("Reopen the summary before saving it.");
+      }
+      return saveSummary(userId, store, {
+        ...summaryRevision(payload), summary: payload.summary, expectedSourceHash: payload.expectedSourceHash,
+      });
     case "delete-summary":
       if (typeof payload.expectedUpdatedAt !== "string") throw new RequestError("Reopen the summary before deleting it.");
       return deleteSummary(userId, store, idFrom(payload.characterId), payload.expectedUpdatedAt);
@@ -229,17 +372,30 @@ async function handleRequest(payload: Record<string, unknown>, userId: string) {
   }
 }
 
-function errorMessage(error: unknown): string {
+function summaryRevision(payload: Record<string, unknown>): SummaryRevision {
+  if (!(payload.expectedUpdatedAt === null || typeof payload.expectedUpdatedAt === "string")) {
+    throw new RequestError("Reopen the summary before making changes.");
+  }
+  return { characterId: idFrom(payload.characterId), expectedUpdatedAt: payload.expectedUpdatedAt };
+}
+
+function errorMessage(error: unknown, fallback = "Group Context Manager could not complete the request. Try again."): string {
   if (error instanceof RequestError) return error.message;
   if (error instanceof Error) {
+    if (/^PERMISSION_DENIED:\s*generation\b/.test(error.message)) {
+      return "Grant Generation permission in Lumiverse Extensions, then refresh.";
+    }
     if (error.message.startsWith("PERMISSION_DENIED:")) {
       return "Grant the Characters and Chats permissions in Lumiverse Extensions, then refresh.";
     }
     if (error.message === "UNREADABLE_PREFERENCES") {
       return "This chat’s Ignore preferences could not be read. Its file was preserved.";
     }
+    if (error.message === "UNREADABLE_SETTINGS") {
+      return "Saved summarization settings could not be read. The settings file was preserved.";
+    }
   }
-  return "Group Context Manager could not complete the request. Try again.";
+  return fallback;
 }
 
 spindle.onFrontendMessage(async (payload, userId, frontendSessionId) => {
@@ -258,4 +414,4 @@ spindle.onFrontendMessage(async (payload, userId, frontendSessionId) => {
   }
 });
 
-spindle.log.info("Group Context Manager foundation loaded.");
+spindle.log.info("Group Context Manager loaded.");

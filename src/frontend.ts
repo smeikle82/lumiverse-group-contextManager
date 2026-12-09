@@ -1,5 +1,8 @@
 import type { SpindleFrontendContext } from "lumiverse-spindle-types";
+import { createSummarySettings } from "./settings-ui";
+import { button, element, message, statusNode } from "./ui";
 import {
+  generationTimeoutMs,
   hasSummaryText,
   isRecord,
   summaryFields,
@@ -25,7 +28,7 @@ const styles = `
   .gcm-foundation section { margin: 0 0 16px; }
   .gcm-foundation h3 { margin: 0; font-size: 1em; }
   .gcm-foundation p { margin: 6px 0; }
-  .gcm-foundation button, .gcm-foundation input, .gcm-foundation textarea {
+  .gcm-foundation button, .gcm-foundation input, .gcm-foundation textarea, .gcm-foundation select {
     border: 1px solid var(--lumiverse-border, #777);
     background: var(--lumiverse-fill-subtle, transparent);
     color: inherit; border-radius: var(--lumiverse-radius, 6px);
@@ -33,7 +36,9 @@ const styles = `
   }
   .gcm-foundation button { cursor: pointer; }
   .gcm-foundation button:disabled { cursor: default; opacity: .55; }
-  .gcm-foundation input, .gcm-foundation textarea { box-sizing: border-box; width: 100%; }
+  .gcm-foundation input, .gcm-foundation textarea, .gcm-foundation select { box-sizing: border-box; width: 100%; }
+  .gcm-settings label, .gcm-settings select, .gcm-settings input { display: block; margin: 4px 0; }
+  .gcm-settings summary { cursor: pointer; }
   .gcm-foundation textarea { display: block; min-height: 66px; resize: vertical; margin: 4px 0 8px; }
   .gcm-foundation ul { padding: 0; margin: 6px 0; list-style: none; }
   .gcm-row { border-top: 1px solid var(--lumiverse-border, #777); padding: 8px 0; }
@@ -43,29 +48,6 @@ const styles = `
   .gcm-foundation details p { white-space: pre-wrap; }
   .gcm-foundation [role="status"]:empty { display: none; }
 `;
-
-function element<K extends keyof HTMLElementTagNameMap>(tag: K, content = ""): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  node.textContent = content;
-  return node;
-}
-
-function button(label: string, action: () => void): HTMLButtonElement {
-  const node = element("button", label);
-  node.type = "button";
-  node.addEventListener("click", action);
-  return node;
-}
-
-function statusNode(): HTMLParagraphElement {
-  const node = element("p");
-  node.setAttribute("role", "status");
-  return node;
-}
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : "The request failed. Try again.";
-}
 
 function connect(ctx: SpindleFrontendContext) {
   const pending = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
@@ -84,7 +66,7 @@ function connect(ctx: SpindleFrontendContext) {
         const requestId = Array.from(random, word => word.toString(16).padStart(8, "0")).join("");
         const timer = setTimeout(() => {
           pending.get(requestId)?.reject(new Error("Lumiverse did not respond. Refresh and check whether the change was saved."));
-        }, 15_000);
+        }, action === "generate-summary" ? generationTimeoutMs + 30_000 : 15_000);
         const finish = () => {
           clearTimeout(timer);
           pending.delete(requestId);
@@ -123,6 +105,7 @@ export function setup(ctx: SpindleFrontendContext) {
   });
   const removeStyle = ctx.dom.addStyle(styles);
   const backend = connect(ctx);
+  const settings = createSummarySettings(backend.request);
   const root = element("div");
   root.className = "gcm-foundation";
   tab.root.append(root);
@@ -149,7 +132,7 @@ export function setup(ctx: SpindleFrontendContext) {
   const libraryStatus = statusNode();
   const libraryList = element("ul");
   library.append(element("h3", "Character library"), search, libraryStatus, libraryList);
-  root.append(groupSection, editor, library);
+  root.append(settings, groupSection, editor, library);
 
   let cards: CharacterRow[] = [];
   let activeGroupChat: string | null = null;
@@ -174,6 +157,8 @@ export function setup(ctx: SpindleFrontendContext) {
       }
       const summaryStatus = { missing: "No summary", saved: "Summary saved", invalid: "Summary unreadable" };
       const labels = [summaryStatus[row.summaryStatus]];
+      if (row.estimatedTokens !== null) labels.push(`~${row.estimatedTokens} tokens`);
+      if (row.sourceStatus === "stale") labels.push("Potentially outdated");
       const controls = element("div");
       controls.className = "gcm-actions";
       if (row.cardAvailable || row.summaryStatus !== "missing") {
@@ -309,6 +294,13 @@ export function setup(ctx: SpindleFrontendContext) {
     }
     if (!detail.cardAvailable && !detail.summary) return;
 
+    const summaryInfo: string[] = [];
+    if (detail.estimatedTokens !== null) summaryInfo.push(`Saved summary · about ${detail.estimatedTokens} tokens`);
+    if (detail.sourceStatus === "stale") summaryInfo.push("Potentially outdated. The card’s source fields changed.");
+    if (detail.sourceStatus === "untracked") summaryInfo.push("Source version untracked. Review the card and save to track it.");
+    if (detail.sourceStatus === "unavailable") summaryInfo.push("The original character card is unavailable.");
+    if (summaryInfo.length) editor.append(element("p", summaryInfo.join(" ")));
+
     if (detail.source) {
       const source = element("details");
       source.append(element("summary", "Card source fields"));
@@ -335,6 +327,19 @@ export function setup(ctx: SpindleFrontendContext) {
     form.append(actions);
     editor.append(form);
     const expectedUpdatedAt = detail.summary?.metadata.updatedAt ?? null;
+    function draft(): SummaryFields {
+      return { description: inputs[0].value, personality: inputs[1].value, scenario: inputs[2].value };
+    }
+
+    if (detail.source && hasSummaryText(detail.source)) {
+      const generate = button(expectedUpdatedAt ? "Regenerate summary" : "Generate summary", () => {
+        const fields = draft();
+        const changed = summaryFields.some(field => fields[field] !== (detail.summary?.summary[field] ?? ""));
+        if (changed && !window.confirm("Replace your unsaved edits if generation succeeds?")) return;
+        void submit("generate-summary", { characterId: detail.id, expectedUpdatedAt });
+      });
+      actions.append(generate);
+    }
     if (expectedUpdatedAt) {
       const confirm = button("Confirm delete", () => void submit("delete-summary", {
         characterId: detail.id,
@@ -351,34 +356,43 @@ export function setup(ctx: SpindleFrontendContext) {
 
     form.addEventListener("submit", event => {
       event.preventDefault();
-      const summary: SummaryFields = {
-        description: inputs[0].value,
-        personality: inputs[1].value,
-        scenario: inputs[2].value,
-      };
+      const summary = draft();
       if (!hasSummaryText(summary)) {
         state.textContent = "Enter text in at least one summary field.";
         return;
       }
-      void submit("save-summary", { characterId: detail.id, expectedUpdatedAt, summary });
+      void submit("save-summary", {
+        characterId: detail.id, expectedUpdatedAt, expectedSourceHash: detail.sourceHash, summary,
+      });
     });
 
-    async function submit<K extends "save-summary" | "delete-summary">(action: K, input: Requests[K]["input"]) {
+    async function submit<K extends "save-summary" | "delete-summary" | "generate-summary">(
+      action: K,
+      input: Requests[K]["input"],
+    ) {
       if (editing) return;
       editing = true;
       const controls = [close, ...form.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>("textarea, button")];
       for (const control of controls) control.disabled = true;
-      state.textContent = action === "save-summary" ? "Saving summary…" : "Deleting summary…";
+      const messages = {
+        "save-summary": ["Saving summary…", "Summary saved."],
+        "delete-summary": ["Deleting summary…", "Summary deleted."],
+        "generate-summary": ["Generating summary…", "Generated summary saved."],
+      };
+      const [progress, finished] = messages[action];
+      state.textContent = progress;
+      form.setAttribute("aria-busy", "true");
       try {
         const result = await backend.request(action, input);
         if (disposed) return;
-        renderEditor(result, action === "save-summary" ? "Summary saved." : "Summary deleted.");
+        renderEditor(result, finished);
         void loadCatalog();
         void loadGroup();
       } catch (error) {
         state.textContent = message(error);
       } finally {
         editing = false;
+        form.removeAttribute("aria-busy");
         for (const control of controls) control.disabled = false;
       }
     }
