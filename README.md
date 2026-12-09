@@ -1,9 +1,9 @@
 # Lumiverse Group Context Manager
 
-A planned Spindle extension for [Lumiverse](https://github.com/prolix-oc/Lumiverse) that provides concise supporting-character context in group roleplay without merging every character's full card.
+A Spindle extension in development for [Lumiverse](https://github.com/prolix-oc/Lumiverse) that provides concise supporting-character context in group roleplay without merging every character's full card.
 
 **Author:** Thanatos  
-**Status:** Pre-release — API feasibility testing completed for the core read/injection path; implementation pending.
+**Status:** Stage 1 foundation preview. Live Lumiverse verification is pending.
 
 ## Why?
 
@@ -48,7 +48,7 @@ Ignoring a member does not mute them, change turn selection, or delete their sum
 - **Chat preferences:** persistent user-scoped Ignore settings keyed by chat UUID.
 - **Group context builder:** transient filtering and assembly for the current generation.
 - **Custom macro:** returns formatted supporting-character context at the chosen preset position.
-- **Sidebar:** planned controls for summary management, chat preferences, and prompt preview.
+- **Sidebar:** current group and character library, with manual summary editing and per-chat Ignore controls. Prompt preview is planned for Stage 3.
 
 The extension is intended to be globally installed while keeping each user's data isolated.
 
@@ -64,7 +64,7 @@ A standalone diagnostic extension verified the following on a running Lumiverse 
 | User and chat ID retrieval | Verified |
 | Group member UUID retrieval | Verified |
 | User-scoped storage listing and read access | Verified |
-| Persistent storage write/read round trip | Pending |
+| Persistent storage write/read round trip | Passed in an automated filesystem-backed test. Live Lumiverse verification pending. |
 | Regeneration, continuation, and utility generation handling | Pending |
 | Summary generation, sidebar integration, and multi-chat isolation | Pending implementation/testing |
 
@@ -83,20 +83,39 @@ The resolved macro environment is preferred over raw chat metadata for determini
 
 - [x] Define product requirements and architecture.
 - [x] Verify core macro, focused-character, group lookup, and storage-read APIs.
-- [ ] Implement persistent summary storage and per-chat preferences.
-- [ ] Build sidebar and manual summary management.
+- [x] Implement persistent summary storage and per-chat preferences.
+- [x] Build sidebar and manual summary management.
+- [ ] Verify Stage 1 in a running Lumiverse installation.
 - [ ] Implement manual LLM summarization and validation.
 - [ ] Implement supporting context assembly and macro injection.
 - [ ] Verify persistence, isolation, regeneration, continuation, and utility-generation behavior.
 - [ ] Package and test the first installable release.
 
-## Installation
+## Stage 1 test installation
 
-Not yet available. This repository is being initialized for development; no production extension has been released.
+1. In Lumiverse, open **Spindle Extensions** as the operator and choose **Install from Source**.
+2. Enter `https://github.com/smeikle82/lumiverse-group-contextManager` and select the `stage-1-foundation` branch.
+3. Enable the extension and grant **Characters** and **Chats**. Open **Group Context Manager** from the sidebar or command palette.
+
+The **Character library** works from the home screen and from any chat. Choose **Add summary** and enter text in one or more fields. **Card source fields** shows the saved Description, Personality, and Scenario for reference. The three summary fields can be edited independently. In a group chat, **Ignore** and **Restore** apply to that chat.
+
+### Live acceptance checks
+
+1. From the library, create a summary, reopen it, and edit one field. Verify that the native character card still has its original content.
+2. Open a group with at least one muted member. Check that all members appear. Ignore one member and verify that their native mute status stays the same.
+3. Open a second group chat containing the same card. Verify that the same summary is available and that the two chats have independent Ignore settings.
+4. Restart the Lumiverse server and open both chats again. Verify that the summary and each chat’s Ignore settings survive the restart. Restore the ignored member, then delete the summary and verify both changes after another reload.
+5. If a second Lumiverse account is available, verify that its character library and group preferences are independent.
+
+Stage 2 begins after Stage 1 passes live verification. The preview exercises manual editing and persistence. LLM summarization and prompt injection come in later stages.
+
+### Local development
+
+Run `npm ci`, `npm run typecheck`, and `npm test`. The tests load the built backend against a filesystem-backed stand-in for Spindle and cover read/write persistence, a simulated restart, chat and account isolation, and failed writes. `npm run build` regenerates the installable bundles in `dist/`.
 
 ## Privacy
 
-The planned extension stores summaries and preferences within Lumiverse's user-scoped extension storage. Manual LLM summarization sends selected character fields to the configured provider; injected summaries become part of normal roleplay requests. Diagnostic logs, exported chats, character data, credentials, and user identifiers should not be committed to this repository.
+The Stage 1 preview stores summaries and preferences in Lumiverse’s user-scoped extension storage. Later stages will send selected character fields to the configured provider during manual summarization and attach eligible summaries to roleplay prompts. Diagnostic logs, exported chats, character data, credentials, and user identifiers should not be committed to this repository.
 
 ## Disclaimer
 

@@ -1,0 +1,12 @@
+{
+  "version": "0.1.0-stage.1",
+  "name": "Lumiverse Group Context Manager",
+  "identifier": "lumiverse_group_context_manager",
+  "author": "Thanatos",
+  "github": "https://github.com/smeikle82/lumiverse-group-contextManager",
+  "homepage": "https://github.com/smeikle82/lumiverse-group-contextManager",
+  "description": "Manage reusable character summaries and per-chat Ignore preferences.",
+  "permissions": ["characters", "chats"],
+  "entry_backend": "dist/backend.js",
+  "entry_frontend": "dist/frontend.js"
+}
