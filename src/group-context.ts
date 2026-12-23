@@ -157,13 +157,17 @@ export function registerGroupContextMacro(spindle: SpindleAPI): void {
       return "";
     }
     const focused = extra.groupFocusedCharacter;
-    if (!isRecord(focused) || !isEntityId(focused.id)) return "";
+    // Newer Spindle hosts project characterId, not the internal focused-card
+    // object. In Swap mode, characterId is the active speaker's card ID.
+    // Keep the explicit focused ID authoritative when an older host provides it.
+    const focusId = isRecord(focused) ? focused.id : extra.characterId;
+    if (!isEntityId(focusId)) return "";
     const chatId = env.chat.id;
     const ids = groupIds(await spindle.chats.get(chatId, userId));
     signal.throwIfAborted();
-    if (!ids?.includes(focused.id)) return "";
+    if (!ids?.includes(focusId)) return "";
     const store = new UserStore(spindle.userStorage, userId);
-    const selection = await selectContext(store, chatId, ids, focused.id, "swap", signal);
+    const selection = await selectContext(store, chatId, ids, focusId, "swap", signal);
     if (selection.members.some(member => member.reason === "invalid-summary")) {
       warn("Group Context Manager skipped an unreadable saved summary.");
     }

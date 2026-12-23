@@ -616,3 +616,48 @@ test("a slow lookup returns empty before Spindle’s macro timeout", async t => 
   assert.equal(env.storageReads.length, 0);
   assert.match(env.warnings[0], /macro time limit/);
 });
+
+test("groupContext supports Spindle 1.3.0's projected characterId in Swap mode", async t => {
+  const env = await fixture(t);
+  const call = await env.boot();
+  await save(call, "char-a", { ...fields, description: "Focused A marker." });
+  await save(call, "char-b", { ...fields, description: "Supporting B marker." });
+  await save(call, "narrator", { ...fields, description: "Utility marker." });
+  await ignored(call, "chat-a", "narrator");
+
+  // The host projects only these IDs, not the internal groupFocusedCharacter.
+  const projected = (characterId, options = {}) => {
+    const context = macroEnv(options);
+    context.env.extra = { userId: context.env.extra.userId, characterId };
+    return context;
+  };
+  const writes = env.writes();
+  const preview = await call("context-preview", { chatId: "chat-a", characterId: "char-a" });
+  assert.match(preview.text, /Supporting B marker/);
+  const committed = await call.macro.handler(projected("char-a"));
+  assert.equal(committed, preview.text);
+  assert.doesNotMatch(committed, /Focused A marker|Utility marker/);
+  assert.equal(await call.macro.handler(projected("char-a", { commit: false })), committed);
+
+  const switched = await call.macro.handler(projected("char-b", { generation: "regenerate" }));
+  assert.match(switched, /Focused A marker/);
+  assert.doesNotMatch(switched, /Supporting B marker|Utility marker/);
+
+  const narrator = await call.macro.handler(projected("narrator", { generation: "continue" }));
+  assert.match(narrator, /Focused A marker/);
+  assert.match(narrator, /Supporting B marker/);
+  assert.doesNotMatch(narrator, /Utility marker/);
+
+  for (const id of ["unknown-member", "", undefined]) {
+    assert.equal(await call.macro.handler(projected(id)), "");
+  }
+  assert.equal(await call.macro.handler(projected("char-a", { mode: "merge" })), "");
+  assert.equal(await call.macro.handler(projected("char-a", { mode: "merge_ignore_muted" })), "");
+  assert.equal(await call.macro.handler(projected("char-a", { group: "no", chatId: "solo" })), "");
+  assert.equal(await call.macro.handler(projected("char-a", { generation: "impersonate" })), "");
+  assert.equal(await call.macro.handler(projected("char-a", { generation: "quiet" })), "");
+  assert.equal(await call.macro.handler(projected("char-a", { userId: "" })), "");
+  assert.equal(await call.macro.handler(projected("char-a", { userId: "bob" })), "");
+  assert.equal(env.writes(), writes);
+  assert.equal(env.llmRequests.length, 0);
+});

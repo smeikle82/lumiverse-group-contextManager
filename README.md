@@ -3,7 +3,9 @@
 A Spindle extension for [Lumiverse](https://github.com/prolix-oc/Lumiverse) that adds concise supporting-character context to Swap-mode group chats.
 
 **Author:** Thanatos  
-**Stable version:** v0.1.1
+**Version:** v0.1.2
+
+Compatibility: v0.1.2 restores `{{groupContext}}` injection on Lumiverse 1.3.0 where the Spindle macro context supplies `characterId` instead of the internal focused-character object.
 
 ## Why?
 
